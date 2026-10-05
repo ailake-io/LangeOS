@@ -5,7 +5,7 @@
     <item label="Launcher"><action name="Execute"><command>lange-launcher</command></action></item>
     <separator />
     <menu id="themes" label="Theme">
-      <item label="Gentoo violet"><action name="Execute"><command>lange-theme set gentoo</command></action></item>
+      <item label="LangeOS teal"><action name="Execute"><command>lange-theme set lange</command></action></item>
       <item label="Midnight"><action name="Execute"><command>lange-theme set midnight</command></action></item>
       <item label="Paper (light)"><action name="Execute"><command>lange-theme set paper</command></action></item>
     </menu>

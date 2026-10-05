@@ -20,4 +20,4 @@ Make it yours
     lange-theme will never overwrite it again. Keybindings live in ~/.config/labwc/rc.xml.
   * A different compositor or panel is just another package plus PANEL_CMD / your own ~/.config files.
 
-The violet palette is inspired by Gentoo's purple (#54487a, #ddd9ec); no Gentoo logo or trademark is used.
+The default palette is LangeOS' own: deep teal-green with a mint accent (#0b1716, #3ddcb4).

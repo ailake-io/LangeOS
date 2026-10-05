@@ -10,7 +10,7 @@ case "$WALLPAPER" in
     *) img=$WALLPAPER ;;
 esac
 if [ -n "$img" ] && [ -r "$img" ]; then swaybg -i "$img" -m fill >/dev/null 2>&1 &
-else swaybg -c "#${BG:-1d1830}" >/dev/null 2>&1 &
+else swaybg -c "#${BG:-0b1716}" >/dev/null 2>&1 &
 fi
 case "$PANEL" in
     none|'') ;;
