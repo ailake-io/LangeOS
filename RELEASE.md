@@ -13,8 +13,8 @@ performance e tamanho. O que não está abaixo em "Entra" fica para depois da 1.
 | **Básico de distro** | man pages (mandoc), nano, bash, tzdata, teclados (kbd), htop, curl/rsync/tmux, iproute2/ethtool/pciutils/usbutils/smartmontools, ferramentas de disco | pronto nos manifestos (`basics.toml`) |
 | Login/contas | root bloqueado, sem senha padrão, assistente de primeiro boot, `doas` | pronto |
 | Rede | DHCP com fio, Wi-Fi (`iwd`) no desktop | pronto (Wi-Fi só com radios virtuais) |
-| Segurança | hardening de kernel/sysctl, firewall deny-by-default, SSH só por chave, builds em sandbox, índice assinado, `lange-audit` | a fazer: `lange-audit` |
-| Atualizações | repositório assinado + pacotes binários + `lang upgrade` + `lange-update` | a fazer |
+| Segurança | hardening de kernel/sysctl, firewall deny-by-default, SSH só por chave, builds em sandbox, índice assinado, `lange-audit` | `lange-audit` pronto |
+| Atualizações | repositório assinado + pacotes binários + `lang upgrade` (o usuário escolhe; **segurança sempre destacada**) + `lange-update`; ver `UPDATES.md` | cliente pronto e testado; falta hospedar o repositório |
 | Personalização | desktop em texto simples (temas, programas, atalhos), visual violeta inspirado no Gentoo | em andamento |
 | Raspberry Pi | imagem aarch64 (beta: só testada em QEMU) | beta |
 
