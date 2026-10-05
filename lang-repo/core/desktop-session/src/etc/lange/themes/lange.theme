@@ -1,7 +1,7 @@
 # LangeOS theme "lange": colours are RRGGBB without '#'. Copy this file to ~/.config/lange/themes/ and edit it.
 BG=0b1716
 SURFACE=132422
-PANEL=1b3532
+BAR=1b3532
 FG=d8e8e4
 MUTED=7f9a94
 ACCENT=3ddcb4

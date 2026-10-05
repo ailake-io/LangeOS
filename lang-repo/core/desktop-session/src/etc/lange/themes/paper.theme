@@ -1,7 +1,7 @@
 # LangeOS theme "paper": colours are RRGGBB without '#'. Copy this file to ~/.config/lange/themes/ and edit it.
 BG=f4f1ea
 SURFACE=e6e1d6
-PANEL=d5cfc0
+BAR=d5cfc0
 FG=2b2a33
 MUTED=6b6878
 ACCENT=6a4fb0

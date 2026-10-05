@@ -1,12 +1,12 @@
 [package]
 name = "desktop-session"
-version = "0.3"
+version = "0.9"
 description = "LangeOS Wayland desktop: login on tty1 starts labwc; plain-text themes (dark teal LangeOS look), panel, launcher, wallpaper; everything customizable (see /usr/share/doc/lange-desktop/README)"
 license = "MIT"
 
 [source]
-url = "desktop-session-0.3.tar.gz"
-sha256 = "631d213c34759ef3e15eaebc8b5841832bfc376a8f861aa0f580331748009d5f"
+url = "desktop-session-0.9.tar.gz"
+sha256 = "6bcd76c27f6bf6d98b0fbbe16cdf36af4f651564e1fd6d1c19eb4cef6d587fde"
 
 [dependencies]
 run = ["base-layout", "base-system", "openrc"]  # apk side: labwc foot yambar fuzzel swaybg doas ... (see images/*.toml)

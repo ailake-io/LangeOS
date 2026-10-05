@@ -3,7 +3,7 @@ border.width: 2
 padding.width: 6
 window.active.border.color: #@ACCENT@
 window.inactive.border.color: #@SURFACE@
-window.active.title.bg.color: #@PANEL@
+window.active.title.bg.color: #@BAR@
 window.inactive.title.bg.color: #@SURFACE@
 window.active.label.text.color: #@FG@
 window.inactive.label.text.color: #@MUTED@
@@ -14,7 +14,7 @@ menu.items.bg.color: #@SURFACE@
 menu.items.text.color: #@FG@
 menu.items.active.bg.color: #@ACCENT2@
 menu.items.active.text.color: #@FG@
-menu.title.bg.color: #@PANEL@
+menu.title.bg.color: #@BAR@
 menu.title.text.color: #@FG@
 menu.separator.color: #@MUTED@
 osd.bg.color: #@SURFACE@

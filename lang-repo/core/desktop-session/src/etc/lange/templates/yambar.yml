@@ -2,7 +2,7 @@
 bar:
   height: 26
   location: top
-  background: @PANEL@ff
+  background: @BAR@ff
   foreground: @FG@ff
   font: @FONT@:pixelsize=13
   left:

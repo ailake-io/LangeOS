@@ -2,6 +2,7 @@
 # Started by labwc at login: regenerate configs, then wallpaper, panel and (optionally) a terminal.
 # lange-session-start --visuals restarts only the wallpaper and the panel (used by lange-theme).
 lange-theme apply >/dev/null 2>&1
+labwc --reconfigure >/dev/null 2>&1   # labwc started before the configs existed (first login)
 eval "$(lange-theme env 2>/dev/null)"
 img=
 case "$WALLPAPER" in
