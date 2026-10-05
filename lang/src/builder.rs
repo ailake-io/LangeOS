@@ -4,6 +4,16 @@ use anyhow::{bail, Context, Result};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+/// Where a package's build tree lives: <root>/var/cache/lang/build/<name>-<version>.
+pub fn build_dir(root: &Path, recipe: &Recipe) -> PathBuf {
+    root.join("var/cache/lang/build").join(format!("{}-{}", recipe.package.name, recipe.package.version))
+}
+
+/// Delete the build tree after a successful install: only the installed files stay on the machine.
+pub fn cleanup(root: &Path, recipe: &Recipe) {
+    let _ = std::fs::remove_dir_all(build_dir(root, recipe));
+}
+
 /// 2026-01-01T00:00:00Z: the fixed "build time" every recipe sees (compilers and tools that honour
 /// SOURCE_DATE_EPOCH embed it instead of the wall clock, so two builds can match bit for bit).
 const REPRO_EPOCH: &str = "1767225600";

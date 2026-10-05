@@ -26,6 +26,9 @@ pub struct Update {
 pub struct Build {
     pub jobs: Option<u32>,
     pub cflags: Option<String>,
+    /// Keep the build tree after a successful install (default: delete it, only the installed files stay).
+    #[serde(default)]
+    pub keep: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]

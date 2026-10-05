@@ -1,6 +1,7 @@
 mod apkdb;
 mod binpkg;
 mod builder;
+mod clean;
 mod config;
 mod doctor;
 mod db;
@@ -45,7 +46,24 @@ enum Commands {
         /// Features to disable
         #[arg(long = "no-features")]
         no_features: Vec<String>,
+        /// Keep the build tree after installing (default: delete it)
+        #[arg(long)]
+        keep_build: bool,
     },
+    /// Delete leftover build trees (and with --sources / --all the download caches)
+    Clean {
+        #[arg(long)]
+        sources: bool,
+        #[arg(long)]
+        all: bool,
+    },
+    /// Remove packages that were only installed to build something (shows the list unless --yes)
+    Depclean {
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Mark a package explicit (keep it) or dependency (depclean may remove it)
+    Mark { name: String, how: String },
     /// Remove a package and its tracked files
     Remove {
         name: String,
@@ -158,7 +176,11 @@ fn main() -> Result<()> {
             name,
             features,
             no_features,
-        } => cmd_install(root, &repo, &name, &features, &no_features),
+            keep_build,
+        } => cmd_install(root, &repo, &name, &features, &no_features, keep_build),
+        Commands::Clean { sources, all } => clean::clean(root, sources, all),
+        Commands::Depclean { yes } => clean::depclean(root, yes),
+        Commands::Mark { name, how } => clean::mark(root, &name, &how),
         Commands::Remove { name, force } => cmd_remove(root, &name, force),
         Commands::Search { term } => cmd_search(&repo, &term),
         Commands::Info { name } => cmd_info(root, &repo, &name),
@@ -212,6 +234,7 @@ fn cmd_install(
     name: &str,
     enable: &[String],
     disable: &[String],
+    keep_build: bool,
 ) -> Result<()> {
     index::verify(root, repo)?;
     let cfg = config::Config::load(root)?;
@@ -294,6 +317,10 @@ fn cmd_install(
         db::record_install(root, &node.path, &meta, &files)?;
         apkdb::register(root, &pkg.name, &pkg.version, &pkg.apk_provides)?;
         println!("  installed {} file(s)", files.len());
+        // a successful install leaves only the installed files: drop the (often huge) build tree
+        if !(keep_build || cfg.build.keep) {
+            builder::cleanup(root, &node.recipe);
+        }
     }
     Ok(())
 }
@@ -423,7 +450,7 @@ fn collect_staging(dir: &Path, staging: &Path, items: &mut Vec<(PathBuf, StageIt
     Ok(())
 }
 
-fn cmd_remove(root: &Path, name: &str, force: bool) -> Result<()> {
+pub(crate) fn cmd_remove(root: &Path, name: &str, force: bool) -> Result<()> {
     let Some(pkg) = db::get(root, name)? else {
         bail!("package '{}' is not installed", name);
     };

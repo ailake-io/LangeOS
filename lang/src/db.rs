@@ -179,7 +179,7 @@ fn write_world(root: &Path, names: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn add_world(root: &Path, name: &str) -> Result<()> {
+pub(crate) fn add_world(root: &Path, name: &str) -> Result<()> {
     let mut names = world(root)?;
     if !names.iter().any(|n| n == name) {
         names.push(name.to_string());
@@ -196,4 +196,31 @@ fn remove_world(root: &Path, name: &str) -> Result<()> {
         write_world(root, &names)?;
     }
     Ok(())
+}
+
+/// Change why a package is installed ("explicit" = you asked for it, "dependency" = pulled in).
+pub fn set_reason(root: &Path, name: &str, reason: &str) -> Result<()> {
+    let meta_path = pkg_dir(root, name).join("meta");
+    let text = std::fs::read_to_string(&meta_path).with_context(|| format!("package '{name}' is not installed"))?;
+    let mut meta: Meta = toml::from_str(&text)?;
+    meta.reason = reason.to_string();
+    std::fs::write(&meta_path, toml::to_string_pretty(&meta)?)?;
+    if reason == REASON_EXPLICIT {
+        add_world(root, name)?;
+    } else {
+        remove_world(root, name)?;
+    }
+    Ok(())
+}
+
+/// Register `name` (installed in `from`) in the database of another root, as an explicit package:
+/// images carry the lang database so `lang upgrade` works on the installed system.
+pub fn copy_entry(from: &Path, to: &Path, name: &str) -> Result<()> {
+    let src = pkg_dir(from, name);
+    let dst = pkg_dir(to, name);
+    std::fs::create_dir_all(&dst)?;
+    for f in ["meta", "files", "recipe.toml"] {
+        std::fs::copy(src.join(f), dst.join(f)).with_context(|| format!("copying {name}/{f}"))?;
+    }
+    set_reason(to, name, REASON_EXPLICIT)
 }

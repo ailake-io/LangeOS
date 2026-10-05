@@ -48,6 +48,8 @@ fn dir_size(p: &Path) -> u64 {
 fn stage(root: &Path, pkgs: &[String], dest: &Path) -> Result<()> {
     for name in pkgs {
         let pkg = db::get(root, name)?.with_context(|| format!("package '{name}' is not installed in {}", root.display()))?;
+        // the installed system must know what it has, or `lang upgrade`/`depclean` would see nothing
+        db::copy_entry(root, dest, name)?;
         for f in &pkg.files {
             let rel = f.path.trim_start_matches('/');
             let to = dest.join(rel);

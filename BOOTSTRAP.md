@@ -94,6 +94,13 @@ apk update && apk add jq curl     # funciona: rede via udhcpc, chaves do Alpine
 
 Medido: boot em 256 MB de RAM, ~10 MB usados ocioso, imagem qcow2 ~44 MB.
 
+## 5a. Manter o sistema enxuto
+
+Compilar na máquina do usuário não deixa lixo: ao terminar cada instalação o `lang` apaga a árvore de
+build (só ficam os arquivos instalados; `--keep-build` ou `[build] keep = true` mantêm).
+`lang clean [--sources|--all]` limpa o que sobrou e os caches, `lang depclean` lista (e com `--yes`
+remove) o que só foi instalado para compilar (gcc, headers…), e `lang mark NOME explicit` protege um pacote.
+
 ## 5b. Edições: server e desktop (gamer)
 
 | Edição | Comando | O que é |
