@@ -45,7 +45,7 @@ apply() {
     load || return 1
     [ "$MANAGE_CONFIGS" = no ] && return 0
     T=/etc/lange/templates
-    render $T/labwc-themerc "$CFG/labwc/themes/lange/openbox-3/themerc"
+    render $T/labwc-themerc "${XDG_DATA_HOME:-$HOME/.local/share}/themes/lange/openbox-3/themerc"   # labwc 0.8 looks here, not in ~/.config/labwc/themes
     render $T/rc.xml        "$CFG/labwc/rc.xml"
     render $T/yambar.yml    "$CFG/yambar/config.yml"
     render $T/foot.ini      "$CFG/foot/foot.ini"
