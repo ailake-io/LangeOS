@@ -465,6 +465,12 @@ pub fn install_package(root: &Path, pkgfile: &Path, expect: Option<&Upgrade>) ->
     // rollback copy of what is installed now (only the newest one per package is kept)
     if old.is_some() {
         let rb = state(root).join("rollback");
+        // copies may hold root-only config (/etc secrets): keep the directory private
+        {
+            use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&rb)?;
+            std::fs::set_permissions(&rb, std::fs::Permissions::from_mode(0o700))?;
+        }
         for e in std::fs::read_dir(&rb).into_iter().flatten().flatten() {
             if e.file_name().to_string_lossy().starts_with(&format!("{name}-")) {
                 let _ = std::fs::remove_file(e.path());
