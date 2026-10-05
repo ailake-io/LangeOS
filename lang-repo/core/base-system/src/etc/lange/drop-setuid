@@ -1,0 +1,10 @@
+# Programs that must not be setuid on this system. ping works without it through net.ipv4.ping_group_range
+# (sysctl.d/90-lange-hardening.conf); mount.nfs/mount.cifs: mounting remote shares is root business
+# (use /etc/fstab or doas mount).
+/usr/bin/ping
+/bin/ping
+/usr/bin/ping6
+/usr/bin/mount.nfs
+/sbin/mount.nfs
+/usr/sbin/mount.cifs
+/sbin/mount.cifs

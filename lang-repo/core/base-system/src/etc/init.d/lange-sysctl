@@ -3,5 +3,12 @@ description="Apply /etc/sysctl.d/*.conf (hardening + performance)"
 depend() { need procfs; before net; }
 start() {
     for f in /etc/sysctl.conf /etc/sysctl.d/*.conf; do [ -r "$f" ] && sysctl -e -q -p "$f"; done
+    # modules and device nodes that containers need (no udev on the server edition): /dev/net/tun for
+    # rootless networking, overlay storage, virtual ethernet. tun is 0666 like on every distribution.
+    for m in tun overlay veth fuse; do modprobe -q "$m" 2>/dev/null; done
+    [ -e /dev/net/tun ] && chmod 666 /dev/net/tun
+    # shared root mount: rootless containers (podman) and bind-mount propagation expect it
+    mount --make-rshared / 2>/dev/null
+    /usr/sbin/lange-harden
     return 0
 }

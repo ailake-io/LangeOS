@@ -13,6 +13,9 @@ steps = [
     "ln -s usr/bin $DESTDIR/sbin",
     "ln -s usr/lib $DESTDIR/lib",
     "install -d -m 755 $DESTDIR/home && ln -s ../run $DESTDIR/var/run",
+    # the rest of the Filesystem Hierarchy Standard that normal software expects
+    "install -d -m 755 $DESTDIR/opt $DESTDIR/srv $DESTDIR/mnt $DESTDIR/media $DESTDIR/var/log $DESTDIR/var/lib $DESTDIR/var/cache $DESTDIR/var/spool $DESTDIR/var/mail $DESTDIR/var/opt $DESTDIR/usr/local/bin $DESTDIR/usr/local/sbin $DESTDIR/usr/local/lib $DESTDIR/usr/local/share $DESTDIR/usr/local/etc $DESTDIR/usr/share $DESTDIR/usr/include $DESTDIR/etc/opt",
+    "install -d -m 1777 $DESTDIR/var/tmp",
     # accounts: root is locked (no default password); the first user is created by lange-setup
     "printf 'root:x:0:0:root:/root:/bin/sh\nmessagebus:x:100:100:D-Bus:/:/sbin/nologin\nchrony:x:102:102:chrony:/var/log/chrony:/sbin/nologin\nnobody:x:65534:65534:nobody:/:/sbin/nologin\n' > $DESTDIR/etc/passwd",
     "printf 'root:!:19000:0:99999:7:::\nmessagebus:!:19000:0:99999:7:::\nchrony:!:19000:0:99999:7:::\nnobody:!:19000:0:99999:7:::\n' > $DESTDIR/etc/shadow && chmod 600 $DESTDIR/etc/shadow",

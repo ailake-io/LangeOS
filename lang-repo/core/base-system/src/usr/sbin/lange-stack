@@ -6,7 +6,7 @@
 #
 #   lange-stack list                      what is available and what is installed
 #   lange-stack info NAME                 packages, services, ports and notes of a stack
-#   lange-stack install NAME... [--yes] [--open PORT/proto]...    install (asks first); --open adds a firewall rule
+#   lange-stack install NAME... [--yes] [--no-start] [--open PORT/proto]...   install (asks first); --open adds a firewall rule
 #   lange-stack remove NAME               remove the packages unique to the stack (your data is kept)
 #   lange-stack status                    installed stacks and their services
 STACKS="/usr/share/lange/stacks /etc/lange/stacks.d"
@@ -32,7 +32,10 @@ load() {
 installed() { [ -e "$STATE/$1" ]; }
 all_names() { for d in $STACKS; do [ -d "$d" ] && for f in "$d"/*.stack; do [ -e "$f" ] && basename "$f" .stack; done; done | sort -u; }
 # NAME plus the stacks it includes, dependencies first, no duplicates
-expand() { for n in "$@"; do load "$n"; inc=$INCLUDES; [ -n "$inc" ] && expand $inc; echo "$n"; done; }
+expand() {
+    local n inc   # recursive: the loop variable must not be shared with the nested call
+    for n in "$@"; do load "$n"; inc=$INCLUDES; [ -n "$inc" ] && expand $inc; echo "$n"; done
+}
 order() { expand "$@" | awk '!seen[$0]++'; }
 
 cmd_list() {
@@ -49,8 +52,8 @@ cmd_info() {
 }
 cmd_install() {
     [ "$(id -u)" = 0 ] || die "run as root: doas lange-stack install ..."
-    names= yes= opens=
-    while [ $# -gt 0 ]; do case "$1" in --yes|-y) yes=1 ;; --open) opens="$opens $2"; shift ;; -*) die "unknown option $1" ;; *) names="$names $1" ;; esac; shift; done
+    names= yes= opens= nostart=
+    while [ $# -gt 0 ]; do case "$1" in --yes|-y) yes=1 ;; --no-start) nostart=1 ;; --open) opens="$opens $2"; shift ;; -*) die "unknown option $1" ;; *) names="$names $1" ;; esac; shift; done
     [ -n "$names" ] || die "name at least one stack (lange-stack list)"
     list=$(order $names); apks=; svcs=
     for n in $list; do load "$n"; apks="$apks $APK"; svcs="$svcs $SERVICES"; done
@@ -67,7 +70,11 @@ cmd_install() {
     done
     for o in $opens; do lange-firewall allow "$o" "lange-stack" || true; done
     echo; for n in $list; do load "$n"; [ -n "$NOTES" ] && { bold "$n"; echo "$NOTES"; echo; }; done
-    echo "Start services now with: rc-service NAME start   (they also start at boot)"
+    if [ -z "$nostart" ]; then
+        for n in $list; do load "$n"; for s in $SERVICES; do svc=${s#*:}; [ -e "/etc/init.d/$svc" ] && rc-service "$svc" start >/dev/null 2>&1 && echo "started $svc"; done; done
+    else
+        echo "Services are enabled for boot; start them with: rc-service NAME start"
+    fi
 }
 cmd_remove() {
     [ "$(id -u)" = 0 ] || die "run as root"

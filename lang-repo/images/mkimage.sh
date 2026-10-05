@@ -25,7 +25,7 @@ cp "$W/core.img" "$G/boot.img" "$W/root/boot/grub/i386-pc/"
 rm -f "$OUT"; truncate -s ${SIZE}M "$OUT"
 echo 'start=2048, type=83, bootable' | sfdisk -q "$OUT"
 # ownership list written by `lang image build --user` ("uid gid path"), applied under fakeroot
-fakeroot sh -c '
+sh -c '
     if [ -f "$1/.lange-chown" ]; then
         while read -r u g p; do chown -R "$u:$g" "$1/$p"; done < "$1/.lange-chown"
         rm -f "$1/.lange-chown"

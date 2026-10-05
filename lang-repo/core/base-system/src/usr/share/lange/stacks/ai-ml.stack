@@ -2,6 +2,6 @@ DESCRIPTION="Classic machine learning on CPU: data-science + OpenCV, networkx, j
 CATEGORY=ai
 INCLUDES="data-science"
 APK="py3-opencv ffmpeg"
-SIZE_HINT="~600 MB"
+SIZE_HINT="~1.3 GB"
 NOTES="scikit-learn, XGBoost-style boosting and classical ML run natively. Deep-learning frameworks
 (PyTorch, TensorFlow, JAX with GPU) have no musl builds: lange-stack install ai-gpu."

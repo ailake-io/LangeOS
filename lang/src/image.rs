@@ -241,6 +241,25 @@ fn link_busybox_applets(stage: &Path, qemu: &str) -> Result<()> {
     Ok(())
 }
 
+/// Deletes the work directory when dropped. The stage holds subuid-owned files, so it is removed from
+/// inside the user namespace that owns them (a plain remove_dir_all would leave them behind).
+struct WorkGuard(PathBuf);
+impl Drop for WorkGuard {
+    fn drop(&mut self) {
+        let _ = in_userns().args(["rm", "-rf"]).arg(&self.0).status();
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `unshare --user --map-root-user --map-auto`: the namespace apk ran in. Files it created with other
+/// owners (chrony, messagebus…) belong to subuids of this user: only inside the namespace can they be
+/// read, packed with their real ownership, and deleted.
+fn in_userns() -> Command {
+    let mut c = Command::new("unshare");
+    c.args(["--user", "--map-root-user", "--map-auto"]);
+    c
+}
+
 fn enable_services(stage: &Path, services: &[String]) -> Result<()> {
     for sv in services {
         let (level, name) = sv.split_once(':').with_context(|| format!("service '{sv}' must be <runlevel>:<name>"))?;
@@ -402,6 +421,7 @@ fn append_tree<W: std::io::Write>(b: &mut tar::Builder<W>, dir: &Path, rel: &Pat
 pub fn build(root: &Path, images: &Path, target: &str, out: Option<PathBuf>, prov: &Provision, lang_bin: Option<&Path>) -> Result<()> {
     let m = merged(images, target)?;
     let work = private_work_dir()?;
+    let _cleanup = WorkGuard(work.clone()); // removed on every exit path, errors included
     let stage_dir = work.join("rootfs");
     stage(root, &m.packages, &stage_dir)?;
     reset_apk_db(root, &stage_dir, &m.packages)?;
@@ -434,7 +454,7 @@ pub fn build(root: &Path, images: &Path, target: &str, out: Option<PathBuf>, pro
         }
         "qcow2" => {
             let raw = work.join("disk.raw");
-            let ok = Command::new("sh").arg(images.join("mkimage.sh")).arg(&stage_dir).arg(&raw).arg(m.disk_mb.unwrap_or(1024).to_string()).status()?;
+            let ok = in_userns().arg("sh").arg(images.join("mkimage.sh")).arg(&stage_dir).arg(&raw).arg(m.disk_mb.unwrap_or(1024).to_string()).status()?;
             if !ok.success() {
                 bail!("mkimage.sh failed");
             }
@@ -445,7 +465,7 @@ pub fn build(root: &Path, images: &Path, target: &str, out: Option<PathBuf>, pro
             std::fs::metadata(&out)?.len()
         }
         "rpi" => {
-            let ok = Command::new("sh").arg(images.join("mkimage-rpi.sh")).arg(&stage_dir).arg(&out).arg(m.disk_mb.unwrap_or(2048).to_string()).status()?;
+            let ok = in_userns().arg("sh").arg(images.join("mkimage-rpi.sh")).arg(&stage_dir).arg(&out).arg(m.disk_mb.unwrap_or(2048).to_string()).status()?;
             if !ok.success() {
                 bail!("mkimage-rpi.sh failed");
             }
@@ -453,7 +473,7 @@ pub fn build(root: &Path, images: &Path, target: &str, out: Option<PathBuf>, pro
             dir_size(&stage_dir)
         }
         "iso" => {
-            let ok = Command::new("sh").arg(images.join("mkiso.sh")).arg(&stage_dir).arg(&out).status()?;
+            let ok = in_userns().arg("sh").arg(images.join("mkiso.sh")).arg(&stage_dir).arg(&out).status()?;
             if !ok.success() {
                 bail!("mkiso.sh failed");
             }
@@ -461,7 +481,6 @@ pub fn build(root: &Path, images: &Path, target: &str, out: Option<PathBuf>, pro
         }
         _ => bail!("unknown image kind '{kind}' (docker, wsl, qcow2, iso, rpi)"),
     };
-    let _ = std::fs::remove_dir_all(&work);
     let mb = size / 1024 / 1024;
     println!("{}: {} MB (limit {} MB)", out.display(), mb, m.max_mb);
     if mb > m.max_mb {

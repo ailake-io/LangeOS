@@ -31,7 +31,7 @@ tar -C "$STAGE" --exclude=./boot -cf - . | tar -C "$W/root" -xpf -
 mkdir -p "$W/root/boot"
 OFFSET=$(( (2048 + BOOTMB * 2048) * 512 ))
 ROOTKB=$(( (SIZE * 2048 - 2048 - BOOTMB * 2048) / 2 ))
-fakeroot sh -c '
+sh -c '
     if [ -f "$1/.lange-chown" ]; then
         while read -r u g p; do chown -R "$u:$g" "$1/$p"; done < "$1/.lange-chown"
         rm -f "$1/.lange-chown"

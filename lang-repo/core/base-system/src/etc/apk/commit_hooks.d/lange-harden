@@ -1,0 +1,4 @@
+#!/bin/sh
+# apk runs this after installing/upgrading packages: apply the hardening again
+[ "$1" = post-commit ] && /usr/sbin/lange-harden
+exit 0

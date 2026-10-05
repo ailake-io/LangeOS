@@ -3,7 +3,7 @@
 # (docker and wsl are the same system without kernel/init, for containers and WSL.)
 kind = "qcow2"
 include = ["basics"]
-disk_mb = 2048
+disk_mb = 6144
 max_mb = 400
 packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "alpine-keys", "zlib", "lang", "libcap", "openrc", "base-system", "doas", "grub", "linux-kernel"]
 apk = ["e2fsprogs", "dropbear", "dropbear-openrc", "chrony", "chrony-openrc", "htop", "nano", "curl", "tmux", "iproute2", "nftables", "tzdata"]

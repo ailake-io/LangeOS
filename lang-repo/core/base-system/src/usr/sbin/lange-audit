@@ -2,7 +2,7 @@
 # lange-audit: checks the security baseline of this installation (see RELEASE.md). Run as root.
 # Exit status 0 = every check passed. Allowed exceptions live in /etc/lange/audit.conf.
 [ "$(id -u)" = 0 ] || { echo "run as root: doas lange-audit"; exit 2; }
-ALLOWED_SETUID="/usr/bin/doas /usr/libexec/dbus-daemon-launch-helper"
+ALLOWED_SETUID="/usr/bin/doas /usr/libexec/dbus-daemon-launch-helper /usr/bin/fusermount3"
 ALLOWED_PORTS="22"
 [ -r /etc/lange/audit.conf ] && . /etc/lange/audit.conf
 
