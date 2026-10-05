@@ -1,0 +1,93 @@
+#!/bin/sh
+# lange-stack: ready-made setups for data, AI and blockchain work. One command installs the packages,
+# applies safe defaults (services listen on localhost only, tuned to this machine's RAM/CPU) and tells
+# you what to do next. Plain text definitions live in /usr/share/lange/stacks/*.stack (yours go in
+# /etc/lange/stacks.d/); read them, copy them, change them.
+#
+#   lange-stack list                      what is available and what is installed
+#   lange-stack info NAME                 packages, services, ports and notes of a stack
+#   lange-stack install NAME... [--yes] [--open PORT/proto]...    install (asks first); --open adds a firewall rule
+#   lange-stack remove NAME               remove the packages unique to the stack (your data is kept)
+#   lange-stack status                    installed stacks and their services
+STACKS="/usr/share/lange/stacks /etc/lange/stacks.d"
+STATE=/var/lib/lange/stacks
+red()  { printf '\033[1;31m%s\033[0m\n' "$*"; }
+bold() { printf '\033[1m%s\033[0m\n' "$*"; }
+die()  { echo "lange-stack: $*" >&2; exit 1; }
+
+# helpers available to post() functions
+ram_mb()   { awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo; }
+cpus()     { grep -c '^processor' /proc/cpuinfo; }
+free_gb()  { df -P "${1:-/}" | awk 'NR==2{print int($4/1048576)}'; }
+enable_svc() { lvl=${1%%:*}; svc=${1#*:}; [ -e "/etc/init.d/$svc" ] && { mkdir -p "/etc/runlevels/$lvl"; ln -sf "/etc/init.d/$svc" "/etc/runlevels/$lvl/$svc"; }; }
+sysctl_file() { f=/etc/sysctl.d/$1; shift; : > "$f"; for kv in "$@"; do echo "$kv" >> "$f"; sysctl -e -q -w "$kv" >/dev/null 2>&1; done; }
+login_user() { echo "${DOAS_USER:-${SUDO_USER:-}}"; }
+
+find_stack() { for d in $STACKS; do [ -r "$d/$1.stack" ] && { echo "$d/$1.stack"; return 0; }; done; return 1; }
+load() {
+    f=$(find_stack "$1") || die "no stack named '$1' (lange-stack list)"
+    unset DESCRIPTION CATEGORY APK SERVICES INCLUDES SIZE_HINT NOTES PORTS; unset -f post 2>/dev/null
+    . "$f"
+}
+installed() { [ -e "$STATE/$1" ]; }
+all_names() { for d in $STACKS; do [ -d "$d" ] && for f in "$d"/*.stack; do [ -e "$f" ] && basename "$f" .stack; done; done | sort -u; }
+# NAME plus the stacks it includes, dependencies first, no duplicates
+expand() { for n in "$@"; do load "$n"; inc=$INCLUDES; [ -n "$inc" ] && expand $inc; echo "$n"; done; }
+order() { expand "$@" | awk '!seen[$0]++'; }
+
+cmd_list() {
+    printf '%-18s %-10s %-9s %s\n' STACK CATEGORY SIZE DESCRIPTION
+    for n in $(all_names); do load "$n"; m=" "; installed "$n" && m="*"; printf '%-18s %-10s %-9s %s %s\n' "$n" "$CATEGORY" "$SIZE_HINT" "$m" "$DESCRIPTION"; done
+    echo; echo "* = installed.   lange-stack info NAME   |   doas lange-stack install NAME"
+}
+cmd_info() {
+    load "$1"; bold "$1: $DESCRIPTION"
+    [ -n "$INCLUDES" ] && echo "includes:   $INCLUDES"
+    echo "packages:   ${APK:-(none)}"; echo "services:   ${SERVICES:-(none)}"
+    echo "ports:      ${PORTS:-none opened (services listen on localhost; use --open to publish)}"
+    echo "size:       ${SIZE_HINT:-?}"; [ -n "$NOTES" ] && { echo; echo "$NOTES"; }
+}
+cmd_install() {
+    [ "$(id -u)" = 0 ] || die "run as root: doas lange-stack install ..."
+    names= yes= opens=
+    while [ $# -gt 0 ]; do case "$1" in --yes|-y) yes=1 ;; --open) opens="$opens $2"; shift ;; -*) die "unknown option $1" ;; *) names="$names $1" ;; esac; shift; done
+    [ -n "$names" ] || die "name at least one stack (lange-stack list)"
+    list=$(order $names); apks=; svcs=
+    for n in $list; do load "$n"; apks="$apks $APK"; svcs="$svcs $SERVICES"; done
+    echo "Will set up: $(echo $list)"; echo "Packages:    $(echo $apks | tr ' ' '\n' | awk '!s[$0]++' | tr '\n' ' ')"
+    [ -n "$opens" ] && echo "Firewall:    will open$opens" || echo "Firewall:    nothing is opened to the network (use --open PORT/proto to publish a service)"
+    if [ -z "$yes" ]; then printf 'Continue? [y/N] '; read -r a; case "$a" in y|Y|yes) ;; *) echo aborted; exit 1 ;; esac; fi
+    apk update >/dev/null 2>&1
+    for n in $list; do
+        load "$n"; bold "== $n"
+        [ -n "$APK" ] && { apk add --no-cache $APK || die "apk could not install: $APK"; }
+        for s in $SERVICES; do enable_svc "$s"; done
+        if command -v post >/dev/null 2>&1 || type post >/dev/null 2>&1; then post || echo "warning: the post-install step of $n reported a problem"; fi
+        mkdir -p "$STATE"; echo "$(date +%F)" > "$STATE/$n"
+    done
+    for o in $opens; do lange-firewall allow "$o" "lange-stack" || true; done
+    echo; for n in $list; do load "$n"; [ -n "$NOTES" ] && { bold "$n"; echo "$NOTES"; echo; }; done
+    echo "Start services now with: rc-service NAME start   (they also start at boot)"
+}
+cmd_remove() {
+    [ "$(id -u)" = 0 ] || die "run as root"
+    n=$1; installed "$n" || die "$n is not installed"
+    load "$n"; keep=
+    for o in $(ls "$STATE"); do [ "$o" = "$n" ] && continue; load "$o"; keep="$keep $APK"; done
+    load "$n"; del=; for p in $APK; do case " $keep " in *" $p "*) ;; *) del="$del $p" ;; esac; done
+    for s in $SERVICES; do svc=${s#*:}; rc-service "$svc" stop >/dev/null 2>&1; rm -f /etc/runlevels/*/"$svc"; done
+    [ -n "$del" ] && apk del $del
+    rm -f "$STATE/$n"; echo "removed $n (data directories were left in place)"
+}
+cmd_status() {
+    [ -d "$STATE" ] && [ -n "$(ls "$STATE")" ] || { echo "no stacks installed"; return; }
+    for n in $(ls "$STATE"); do load "$n"; bold "$n  ($(cat "$STATE/$n"))"; for s in $SERVICES; do svc=${s#*:}; printf '   %-16s %s\n' "$svc" "$(rc-service "$svc" status 2>&1 | head -1)"; done; done
+}
+case "$1" in
+    list) cmd_list ;;
+    info) [ -n "$2" ] || die "info NAME"; cmd_info "$2" ;;
+    install) shift; cmd_install "$@" ;;
+    remove) [ -n "$2" ] || die "remove NAME"; cmd_remove "$2" ;;
+    status) cmd_status ;;
+    *) sed -n '2,12p' "$0"; exit 2 ;;
+esac

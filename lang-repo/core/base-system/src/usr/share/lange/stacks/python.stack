@@ -1,0 +1,8 @@
+DESCRIPTION="Python 3 with pip and virtualenv"
+CATEGORY=dev
+APK="python3 py3-pip py3-virtualenv python3-dev"
+SIZE_HINT="~60 MB"
+NOTES="Use a virtual environment per project (keeps the system clean and pip off /usr):
+  python3 -m venv --system-site-packages ~/venvs/work && . ~/venvs/work/bin/activate
+Most wheels have musl builds (numpy, pandas, polars, duckdb, pyarrow...). PyTorch/TensorFlow do not:
+for those use the glibc stack (lange-stack install glibc) or a container."

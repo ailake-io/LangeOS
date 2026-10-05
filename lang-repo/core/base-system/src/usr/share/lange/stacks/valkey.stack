@@ -1,0 +1,13 @@
+DESCRIPTION="Valkey (Redis-compatible in-memory store), localhost only, memory-capped"
+CATEGORY=data
+APK="valkey valkey-openrc valkey-cli"
+SERVICES="default:valkey"
+SIZE_HINT="~10 MB"
+NOTES="redis-cli compatible: valkey-cli ping. Capped at a quarter of the RAM with LRU eviction; edit
+/etc/valkey/lange.conf to change it."
+post() {
+    mkdir -p /etc/valkey
+    printf 'bind 127.0.0.1 -::1\nprotected-mode yes\nmaxmemory %smb\nmaxmemory-policy allkeys-lru\n' $(( $(ram_mb) / 4 )) > /etc/valkey/lange.conf
+    grep -q 'lange.conf' /etc/valkey/valkey.conf 2>/dev/null || echo 'include /etc/valkey/lange.conf' >> /etc/valkey/valkey.conf
+    sysctl_file 70-valkey.conf vm.overcommit_memory=1
+}

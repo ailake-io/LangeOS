@@ -1,0 +1,7 @@
+DESCRIPTION="Go-Ethereum (geth) for local development chains and RPC clients"
+CATEGORY=blockchain
+APK="geth"
+SIZE_HINT="~50 MB"
+NOTES="Local dev chain (instant mining, nothing leaves the machine):
+  geth --dev --http --http.addr 127.0.0.1 --datadir ~/.geth-dev
+A mainnet node also needs a consensus client (Lighthouse/Prysm): run it as a container (see compose/)."

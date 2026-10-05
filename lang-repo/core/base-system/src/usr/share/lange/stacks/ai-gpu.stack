@@ -1,0 +1,9 @@
+DESCRIPTION="GPU deep learning (PyTorch, TensorFlow) through the glibc container"
+CATEGORY=ai
+INCLUDES="glibc"
+SIZE_HINT="~3 GB after you install the frameworks"
+NOTES="Inside the container:
+  lange-glibc run python3 -m pip install --user torch torchvision   (CUDA wheels need the NVIDIA driver on the host)
+NVIDIA: the host needs the kernel driver; the container needs the matching userspace libraries
+(apt install libnvidia-compute-NNN-server inside it). AMD: ROCm wheels (rocm) with /dev/kfd and /dev/dri.
+CPU-only PyTorch works without any GPU: pip install torch --index-url https://download.pytorch.org/whl/cpu"

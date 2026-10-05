@@ -1,0 +1,8 @@
+DESCRIPTION="Python data stack: NumPy, pandas, SciPy, scikit-learn, Matplotlib, statsmodels, Arrow, Jupyter"
+CATEGORY=data
+INCLUDES="python"
+APK="py3-numpy py3-pandas py3-scipy py3-matplotlib py3-seaborn py3-statsmodels py3-scikit-learn py3-pyarrow py3-sqlalchemy py3-psycopg2 py3-requests py3-yaml py3-h5py py3-networkx py3-sympy py3-pillow py3-tqdm py3-zstandard py3-ipykernel jupyter-notebook openblas"
+SIZE_HINT="~450 MB"
+NOTES="Check:  python3 -c 'import numpy, pandas, sklearn; print(numpy.__version__)'
+Notebook (localhost, token-protected):  jupyter notebook --no-browser
+Remote use: tunnel it (ssh -L 8888:localhost:8888 host) instead of opening a port."

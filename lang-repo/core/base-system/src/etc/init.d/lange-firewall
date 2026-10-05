@@ -1,5 +1,5 @@
 #!/sbin/openrc-run
-description="Default-deny inbound firewall (nftables, /etc/nftables.nft)"
+description="Default-deny inbound firewall (nftables, /etc/nftables.nft + /etc/nftables.d)"
 depend() { before net; need localmount; }
 start() { ebegin "Loading nftables rules"; nft -f /etc/nftables.nft; eend $?; }
-stop() { ebegin "Flushing nftables rules"; nft flush ruleset; eend $?; }
+stop() { ebegin "Removing the lange firewall table"; nft delete table inet lange 2>/dev/null; eend 0; }

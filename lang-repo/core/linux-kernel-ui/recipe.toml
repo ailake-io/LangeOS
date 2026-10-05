@@ -36,6 +36,12 @@ steps = [
     # Filesystems of a normal distro: root-capable ones built in (no initramfs), the rest as modules
     # that the kernel loads on demand when mounting (request_module, no udev needed).
     "scripts/config --enable BTRFS_FS --enable XFS_FS --enable F2FS_FS --enable F2FS_FS_COMPRESSION --enable F2FS_FS_ZSTD --enable F2FS_FS_LZ4 --enable CRYPTO_ZSTD --enable CRYPTO_LZ4 --enable EXT4_FS_POSIX_ACL --enable EXT4_FS_SECURITY --enable BTRFS_FS_POSIX_ACL --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR --enable FS_POSIX_ACL --enable NLS_UTF8 --enable NLS_CODEPAGE_437 --enable NLS_ISO8859_1 --enable ISO9660_FS --enable JOLIET --enable ZISOFS --enable UDF_FS --module NTFS3_FS --module EXFAT_FS --module FUSE_FS --module OVERLAY_FS --module SQUASHFS --enable SQUASHFS_ZSTD --enable SQUASHFS_XZ --module NFS_FS --module NFS_V4 --module CIFS --module AUTOFS_FS --enable DNOTIFY --enable INOTIFY_USER --enable FANOTIFY",
+    # Containers and data/AI workloads: user namespaces (rootless podman, bubblewrap, our build sandbox),
+    # cgroup v2 memory/CPU limits with eBPF device control (runc/crun), virtual networking and NAT, TUN
+    # (rootless networking), pressure stall info, transparent huge pages (madvise: databases and ML opt in).
+    # Unprivileged BPF stays off by default (BPF_UNPRIV_DEFAULT_OFF + sysctl); USER_NS is a deliberate
+    # trade-off: see the security notes in STACKS.md.
+    "scripts/config --enable USER_NS --enable MEMCG --enable CFS_BANDWIDTH --enable CGROUP_BPF --enable BPF_SYSCALL --enable BPF_JIT --enable PSI --enable CGROUP_HUGETLB --enable SCHED_AUTOGROUP --module VETH --module BRIDGE --module BRIDGE_NETFILTER --enable BRIDGE_VLAN_FILTERING --module MACVLAN --module IPVLAN --module VXLAN --module DUMMY --module TUN --module NFT_NAT --module NFT_MASQ --module NFT_REDIR --module NFT_COMPAT --module NFT_REJECT --module IP_NF_NAT --module IP_NF_TARGET_MASQUERADE --module NETFILTER_XT_MATCH_COMMENT --module NETFILTER_XT_MATCH_MULTIPORT --module NETFILTER_XT_MATCH_ADDRTYPE --module NETFILTER_XT_TARGET_MASQUERADE --module NETFILTER_XT_MARK --module NETFILTER_XT_TARGET_REDIRECT --enable TRANSPARENT_HUGEPAGE --enable TRANSPARENT_HUGEPAGE_MADVISE --enable NUMA_BALANCING --enable KSM --enable MEMORY_FAILURE --enable USERFAULTFD --enable IO_URING --enable CHECKPOINT_RESTORE --enable EPOLL --enable EVENTFD --enable POSIX_MQUEUE --enable SYSVIPC",
     "command -v zstd >/dev/null && scripts/config --enable KERNEL_ZSTD || true",
     "[ -z \"$FEATURE_FLAGS\" ] || scripts/config $FEATURE_FLAGS",
     "make olddefconfig",

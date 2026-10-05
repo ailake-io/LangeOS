@@ -15,6 +15,7 @@ performance e tamanho. O que não está abaixo em "Entra" fica para depois da 1.
 | Rede | DHCP com fio, Wi-Fi (`iwd`) no desktop | pronto (Wi-Fi só com radios virtuais) |
 | Segurança | hardening de kernel/sysctl, firewall deny-by-default, SSH só por chave, builds em sandbox, índice assinado, `lange-audit` | `lange-audit` pronto |
 | Atualizações | repositório assinado + pacotes binários + `lang upgrade` (o usuário escolhe; **segurança sempre destacada**) + `lange-update`; ver `UPDATES.md` | cliente pronto e testado; falta hospedar o repositório |
+| **Cargas de trabalho** | `lange-stack`: dados (PostgreSQL, Valkey…), ciência de dados, IA (CPU nativo, llama.cpp compilado, PyTorch/TF via contêiner glibc), blockchain (Bitcoin, Geth, IPFS), contêineres (Podman/Docker/k3s); ver `STACKS.md` | em teste |
 | Personalização | desktop em texto simples (temas, programas, atalhos), visual violeta inspirado no Gentoo | em andamento |
 | Raspberry Pi | imagem aarch64 (beta: só testada em QEMU) | beta |
 
@@ -43,7 +44,7 @@ performance e tamanho. O que não está abaixo em "Entra" fica para depois da 1.
 
 LUKS/initramfs; Secure Boot; file server (Samba/NFS);
 kernel aarch64 próprio e Pi 5; `rustc` a partir do source; ferramentas de host hermeticas (bison/meson);
-container glibc próprio (Flatpak cobre); instalador gráfico; Portage (decisão: não incluir).
+ instalador gráfico; Portage (decisão: não incluir).
 
 ## Ordem de execução
 

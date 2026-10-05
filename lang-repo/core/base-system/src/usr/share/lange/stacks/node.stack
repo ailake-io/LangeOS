@@ -1,0 +1,5 @@
+DESCRIPTION="Node.js and npm"
+CATEGORY=dev
+APK="nodejs npm"
+SIZE_HINT="~70 MB"
+NOTES="npm install -g stays in your home: npm config set prefix ~/.npm-global"

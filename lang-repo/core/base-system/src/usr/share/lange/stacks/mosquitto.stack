@@ -1,0 +1,6 @@
+DESCRIPTION="Mosquitto MQTT broker (IoT, telemetry)"
+CATEGORY=data
+APK="mosquitto mosquitto-openrc"
+SERVICES="default:mosquitto"
+SIZE_HINT="~3 MB"
+NOTES="Anonymous access is limited to localhost by the default config; add users with mosquitto_passwd."

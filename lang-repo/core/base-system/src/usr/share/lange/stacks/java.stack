@@ -1,0 +1,6 @@
+DESCRIPTION="OpenJDK 21 with Maven and Gradle (Spark, Kafka clients, Hadoop tools)"
+CATEGORY=dev
+APK="openjdk21-jdk maven gradle"
+SIZE_HINT="~450 MB"
+NOTES="JAVA_HOME=/usr/lib/jvm/default-jvm. Kafka, Spark and Flink servers run best as containers:
+see /usr/share/lange/compose/ (podman-compose -f FILE up)."

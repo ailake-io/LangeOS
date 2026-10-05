@@ -1,0 +1,4 @@
+DESCRIPTION="Go toolchain"
+CATEGORY=dev
+APK="go"
+SIZE_HINT="~250 MB"

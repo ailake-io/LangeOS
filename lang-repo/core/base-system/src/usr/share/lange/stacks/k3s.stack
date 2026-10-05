@@ -1,0 +1,6 @@
+DESCRIPTION="k3s: single-node Kubernetes with kubectl and helm"
+CATEGORY=containers
+APK="k3s k3s-openrc kubectl helm"
+SIZE_HINT="~350 MB"
+NOTES="Heavy (about 1 GB RAM). The API listens on 6443; it is NOT opened to the network unless you
+run: lange-stack install k3s --open 6443/tcp. kubeconfig: /etc/rancher/k3s/k3s.yaml (root only)."

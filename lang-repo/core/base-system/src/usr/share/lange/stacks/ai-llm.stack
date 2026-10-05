@@ -1,0 +1,22 @@
+DESCRIPTION="llama.cpp built from source for this CPU (local LLM inference, OpenAI-compatible server)"
+CATEGORY=ai
+APK="git"
+SIZE_HINT="~15 MB installed (build tools are removed afterwards)"
+NOTES="Models are not included (you choose them). Example:
+  mkdir -p ~/models && curl -L -o ~/models/model.gguf <URL of a .gguf file>
+  llama-cli -m ~/models/model.gguf -p 'Hello'
+  llama-server -m ~/models/model.gguf --host 127.0.0.1 --port 8080
+The server binds to localhost; publish it only behind authentication."
+post() {
+    work=$(mktemp -d /var/tmp/llama.XXXXXX) || return 1
+    apk add --no-cache --virtual .llama-build build-base cmake linux-headers openblas-dev curl-dev >/dev/null || { rm -rf "$work"; return 1; }
+    commit=7fe450e19305b828c199d602c23a8337aaa1f03b
+    git clone -q --depth 1 --branch v0.5.0 https://github.com/ggml-org/llama.cpp "$work/src" || { apk del .llama-build >/dev/null 2>&1; rm -rf "$work"; return 1; }
+    [ "$(git -C "$work/src" rev-parse HEAD)" = "$commit" ] || { echo "llama.cpp: the fetched commit is not the pinned one: refusing to build"; apk del .llama-build >/dev/null 2>&1; rm -rf "$work"; return 1; }
+    cmake -S "$work/src" -B "$work/b" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_BLAS=ON -DGGML_BLAS_VENDOR=OpenBLAS -DLLAMA_CURL=ON -DCMAKE_INSTALL_PREFIX=/usr/local >/dev/null \
+        && cmake --build "$work/b" -j"$(cpus)" >/dev/null && cmake --install "$work/b" >/dev/null
+    rc=$?
+    apk del .llama-build >/dev/null 2>&1   # only the installed binaries stay, not the compilers
+    rm -rf "$work"
+    return $rc
+}

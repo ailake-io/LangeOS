@@ -56,6 +56,10 @@ ask "SSH public key (optional, paste one line): "; KEY=$ANS
 adduser -D -h "/home/$U" -s /bin/sh "$U" || { say "adduser failed"; exit 1; }
 printf '%s:%s\n' "$U" "$(printf '%s' "$P1" | mkpasswd -m sha512 -P 0)" | chpasswd -e
 for g in wheel audio video input seat; do addgroup "$U" "$g" 2>/dev/null; done
+# subordinate uid/gid ranges: rootless containers (podman) need them
+uid=$(id -u "$U"); start=$((100000 + (uid - 1000) * 65536))
+grep -q "^$U:" /etc/subuid 2>/dev/null || echo "$U:$start:65536" >> /etc/subuid
+grep -q "^$U:" /etc/subgid 2>/dev/null || echo "$U:$start:65536" >> /etc/subgid
 chmod 700 "/home/$U"
 printf '%s\n' "$H" > /etc/hostname; hostname "$H"
 [ -n "$TZ_NAME" ] && ln -sf "/usr/share/zoneinfo/$TZ_NAME" /etc/localtime

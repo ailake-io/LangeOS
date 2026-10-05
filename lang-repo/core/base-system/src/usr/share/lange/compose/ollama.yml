@@ -1,0 +1,13 @@
+# Ollama (local LLM server) in a container. Run: podman-compose -f ollama.yml up -d
+# CPU by default. GPU: add the device lines for your GPU (see the comments). Bound to localhost.
+services:
+  ollama:
+    image: docker.io/ollama/ollama:latest   # pin a tested tag in real use
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+    # devices:            # AMD:  - /dev/kfd  - /dev/dri      NVIDIA: needs CDI/nvidia-container-toolkit (glibc)
+    #   - /dev/dri
+volumes:
+  ollama:

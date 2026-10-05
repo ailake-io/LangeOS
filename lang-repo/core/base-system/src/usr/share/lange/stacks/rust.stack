@@ -1,0 +1,4 @@
+DESCRIPTION="Rust toolchain (rustc, cargo) from the Alpine repository"
+CATEGORY=dev
+APK="rust cargo build-base"
+SIZE_HINT="~350 MB"

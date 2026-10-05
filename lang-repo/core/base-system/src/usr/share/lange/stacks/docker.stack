@@ -1,0 +1,9 @@
+DESCRIPTION="Docker Engine (rootful daemon) with compose"
+CATEGORY=containers
+APK="docker docker-openrc docker-cli-compose"
+SERVICES="default:docker"
+SIZE_HINT="~200 MB"
+NOTES="The docker daemon runs as root and its group gives root-equivalent access: add a user to
+the 'docker' group only if you accept that. Prefer 'containers' (rootless Podman) when possible.
+Docker manages its own firewall tables; published ports (-p) bypass the inbound firewall: bind them
+to 127.0.0.1 unless the service must be public."

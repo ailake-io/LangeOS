@@ -1,0 +1,6 @@
+DESCRIPTION="C/C++ toolchain (gcc, g++, make, cmake, git)"
+CATEGORY=dev
+APK="build-base cmake git pkgconf linux-headers"
+SIZE_HINT="~220 MB"
+NOTES="Compilers are for development; the sandboxed 'lang' builds do not need them installed.
+When you no longer need them: lang depclean / lange-stack remove dev-c."

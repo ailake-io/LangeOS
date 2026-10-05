@@ -20,7 +20,7 @@ m=$(stat -c %a /root);       [ "$m" = 700 ] && ok "/root is 0700" || bad "/root 
 
 echo "Network"
 if command -v nft >/dev/null; then
-    nft list chain inet filter input 2>/dev/null | grep -q 'policy drop' && ok "firewall: inbound policy is drop" || bad "firewall: no deny-by-default inbound policy"
+    nft list chain inet lange input 2>/dev/null | grep -q 'policy drop' && ok "firewall: inbound policy is drop" || bad "firewall: no deny-by-default inbound policy"
 else
     warn "nft not installed: firewall not checked"
 fi

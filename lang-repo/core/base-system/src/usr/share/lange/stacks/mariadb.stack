@@ -1,0 +1,11 @@
+DESCRIPTION="MariaDB (MySQL-compatible), localhost only"
+CATEGORY=data
+APK="mariadb mariadb-client mariadb-openrc"
+SERVICES="default:mariadb"
+SIZE_HINT="~200 MB"
+NOTES="Socket authentication for root; create application users yourself. Listens on 127.0.0.1."
+post() {
+    [ -d /var/lib/mysql/mysql ] || rc-service mariadb setup >/dev/null 2>&1
+    mkdir -p /etc/my.cnf.d
+    printf '[mysqld]\nbind-address = 127.0.0.1\ninnodb_buffer_pool_size = %sM\n' $(( $(ram_mb) / 2 )) > /etc/my.cnf.d/lange.cnf
+}

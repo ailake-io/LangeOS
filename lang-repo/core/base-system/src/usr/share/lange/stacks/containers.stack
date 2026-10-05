@@ -1,0 +1,23 @@
+DESCRIPTION="Podman (rootless containers, compose, build) with sane defaults"
+CATEGORY=containers
+APK="podman podman-openrc podman-compose crun netavark aardvark-dns fuse-overlayfs slirp4netns passt shadow-subids skopeo buildah containers-common"
+SIZE_HINT="~150 MB"
+NOTES="Run as your own user, no daemon, no root:
+  podman run --rm docker.io/library/alpine echo hello
+  podman-compose -f /usr/share/lange/compose/kafka.yml up -d
+Images must be named in full (docker.io/library/nginx): short names are refused on purpose.
+Published ports (-p) bypass the inbound firewall by design of the container runtimes: publish to
+127.0.0.1 (-p 127.0.0.1:8080:80) unless you mean it."
+post() {
+    # rootless needs a subordinate id range per user (uid >= 1000)
+    n=0
+    for u in $(awk -F: '$3>=1000 && $3<60000 {print $1}' /etc/passwd); do
+        start=$((100000 + n * 65536)); n=$((n + 1))
+        grep -q "^$u:" /etc/subuid 2>/dev/null || echo "$u:$start:65536" >> /etc/subuid
+        grep -q "^$u:" /etc/subgid 2>/dev/null || echo "$u:$start:65536" >> /etc/subgid
+    done
+    mkdir -p /etc/containers/containers.conf.d /etc/containers/registries.conf.d
+    printf '[engine]\ncgroup_manager = "cgroupfs"\nevents_logger = "file"\nruntime = "crun"\n[network]\nnetwork_backend = "netavark"\n' > /etc/containers/containers.conf.d/10-lange.conf
+    printf 'unqualified-search-registries = []\nshort-name-mode = "enforcing"\n' > /etc/containers/registries.conf.d/10-lange.conf
+    rc-update add cgroups sysinit >/dev/null 2>&1
+}

@@ -1,0 +1,7 @@
+DESCRIPTION="Smart-contract and chain development: Node.js, Go, Rust, C toolchain, git"
+CATEGORY=blockchain
+INCLUDES="dev-c node go rust"
+SIZE_HINT="~900 MB"
+NOTES="Hardhat/Truffle/Foundry-style tooling: npm install --save-dev hardhat; solc via npm (solc-js).
+Tools shipped only as glibc binaries (Solana, Anchor, some Foundry builds) run inside: lange-stack install glibc.
+Never keep private keys in the shell history or in a repository."

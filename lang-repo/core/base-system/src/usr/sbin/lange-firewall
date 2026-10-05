@@ -1,0 +1,20 @@
+#!/bin/sh
+# lange-firewall: the inbound firewall is deny-by-default (see /etc/nftables.nft). Opening a port is an
+# explicit act, and every opened port is a text file you can read: /etc/nftables.d/*.nft
+#   lange-firewall allow PORT[/tcp|/udp] [comment] [--from CIDR]    open a port (tcp by default)
+#   lange-firewall remove PORT[/proto]                                close it again
+#   lange-firewall list                                               what is open
+#   lange-firewall reload                                             re-read the rules
+[ "$(id -u)" = 0 ] || { echo "run as root: doas lange-firewall"; exit 2; }
+D=/etc/nftables.d
+reload() { rc-service lange-firewall restart >/dev/null 2>&1 || nft -f /etc/nftables.nft; }
+spec() { port=${1%%/*}; proto=tcp; case "$1" in */udp) proto=udp ;; esac; case "$port" in ''|*[!0-9]*) echo "bad port '$1'" >&2; exit 1 ;; esac; [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || { echo "bad port '$1'" >&2; exit 1; }; }
+case "$1" in
+    allow) spec "$2"; comment=${3:-manual}; from=; [ "$4" = --from ] && from="ip saddr $5 "
+           mkdir -p "$D"; printf '%s%s dport %s accept comment "%s"\n' "$from" "$proto" "$port" "$(echo "$comment" | tr -dc 'A-Za-z0-9 ._-')" > "$D/$port-$proto.nft"
+           reload; echo "opened $port/$proto${from:+ from $5}" ;;
+    remove) spec "$2"; rm -f "$D/$port-$proto.nft"; reload; echo "closed $port/$proto" ;;
+    list) for f in "$D"/*.nft; do [ -e "$f" ] && { printf '%s  ' "$(basename "$f" .nft)"; cat "$f"; }; done; echo "(SSH on 22 is in /etc/nftables.nft)" ;;
+    reload) reload ;;
+    *) sed -n '2,8p' "$0"; exit 2 ;;
+esac

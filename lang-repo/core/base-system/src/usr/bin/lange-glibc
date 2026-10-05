@@ -1,0 +1,61 @@
+#!/bin/sh
+# lange-glibc: a rootless glibc container (Ubuntu 24.04) for software that only exists for glibc:
+# PyTorch/TensorFlow wheels, conda, CUDA tools, vendor binaries, .deb packages. It uses bubblewrap
+# (user namespaces, no daemon, no root). Your home directory, /tmp and the network are shared.
+#
+#   lange-glibc init              download the Ubuntu base (checksum-verified) into ~/.local/share/lange-glibc
+#   lange-glibc run [--gpu] CMD   run a command as you inside the container (default: bash)
+#   lange-glibc root CMD          run as root INSIDE the container (apt-get, dpkg -i file.deb)
+#   lange-glibc path              where the container lives
+ROOTFS=${LANGE_GLIBC_ROOT:-${XDG_DATA_HOME:-$HOME/.local/share}/lange-glibc/rootfs}
+BASE=https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release
+case "$(uname -m)" in
+    x86_64)  FILE=ubuntu-base-24.04.4-base-amd64.tar.gz; SHA=c1e67ef7b17a6300e136118bd1dc04725009cb376c1aad10abcf8cd453628d58 ;;
+    aarch64) FILE=ubuntu-base-24.04.4-base-arm64.tar.gz; SHA=04207713ece899c3740823d33690441ad3a7f0ded1101aca744e2b0f37ac7ff2 ;;
+    *) echo "unsupported architecture $(uname -m)" >&2; exit 1 ;;
+esac
+die() { echo "lange-glibc: $*" >&2; exit 1; }
+command -v bwrap >/dev/null || die "bubblewrap is missing: doas lange-stack install glibc"
+
+init() {
+    [ -e "$ROOTFS/bin/sh" ] && { echo "already initialised: $ROOTFS"; return 0; }
+    t=$(mktemp -d) || exit 1; trap 'rm -rf "$t"' EXIT
+    echo "downloading $FILE ..."
+    curl -fL --proto '=https' -o "$t/base.tgz" "$BASE/$FILE" || die "download failed (Ubuntu may have replaced this point release: update the pinned file/hash in $0)"
+    got=$(sha256sum "$t/base.tgz" | cut -d' ' -f1)
+    [ "$got" = "$SHA" ] || die "checksum mismatch ($got): refusing to use the download"
+    mkdir -p "$ROOTFS"
+    tar -xzf "$t/base.tgz" -C "$ROOTFS" --no-same-owner --exclude='./dev/*' 2>/dev/null
+    # you exist inside; apt cannot drop to _apt in a single-id user namespace
+    printf '%s:x:%s:%s::%s:/bin/bash\n' "$(id -un)" "$(id -u)" "$(id -g)" "$HOME" >> "$ROOTFS/etc/passwd"
+    printf '%s:x:%s:\n' "$(id -gn)" "$(id -g)" >> "$ROOTFS/etc/group"
+    printf 'APT::Sandbox::User "root";\n' > "$ROOTFS/etc/apt/apt.conf.d/99lange"
+    echo "ready: $ROOTFS   (try: lange-glibc root apt-get update)"
+}
+
+# enter user|root [--gpu] CMD...
+enter() {
+    mode=$1; shift
+    [ -e "$ROOTFS/bin/sh" ] || die "not initialised: run lange-glibc init"
+    ids="--uid $(id -u) --gid $(id -g)"; [ "$mode" = root ] && ids="--uid 0 --gid 0"
+    gpu=; [ "$1" = --gpu ] && { gpu=1; shift; }
+    [ $# -gt 0 ] || set -- /bin/bash
+    args="--unshare-user --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --new-session $ids"
+    args="$args --bind $ROOTFS / --dev /dev --proc /proc --ro-bind /sys /sys --tmpfs /run --bind $HOME $HOME --bind /tmp /tmp"
+    [ -e /etc/resolv.conf ] && args="$args --ro-bind /etc/resolv.conf /etc/resolv.conf"
+    if [ -n "$gpu" ]; then
+        for d in /dev/dri /dev/kfd /dev/nvidiactl /dev/nvidia-uvm /dev/nvidia-uvm-tools /dev/nvidia0 /dev/nvidia1; do args="$args --dev-bind-try $d $d"; done
+    fi
+    [ -n "$XDG_RUNTIME_DIR" ] && [ -d "$XDG_RUNTIME_DIR" ] && args="$args --bind $XDG_RUNTIME_DIR $XDG_RUNTIME_DIR --setenv XDG_RUNTIME_DIR $XDG_RUNTIME_DIR"
+    # shellcheck disable=SC2086
+    exec bwrap $args --setenv HOME "$HOME" --setenv PATH /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$@"
+}
+
+case "$1" in
+    init) init ;;
+    run) shift; enter user "$@" ;;
+    root) shift; enter root "$@" ;;
+    shell) enter user /bin/bash ;;
+    path) echo "$ROOTFS" ;;
+    *) sed -n '2,10p' "$0"; exit 2 ;;
+esac

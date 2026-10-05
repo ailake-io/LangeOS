@@ -1,0 +1,12 @@
+DESCRIPTION="glibc container (Ubuntu 24.04, rootless): pip wheels, PyTorch, CUDA tools, .deb packages"
+CATEGORY=ai
+APK="bubblewrap curl ca-certificates"
+SIZE_HINT="~40 MB (+ ~150 MB when the container is created)"
+NOTES="Programs built for glibc (PyTorch, TensorFlow, conda, Steam runtimes, .deb files) cannot run on musl.
+They run inside a small Ubuntu container that sees your home directory, the network and (with --gpu) your GPU:
+  lange-glibc init                  download and verify the Ubuntu base (once, per user)
+  lange-glibc root apt-get install -y python3-pip     administer the container (root inside it only)
+  lange-glibc run python3 -m pip install --user torch
+  lange-glibc run python3 -c 'import torch; print(torch.__version__)'
+  lange-glibc run --gpu nvidia-smi
+The container is rootless and isolated; it is not a security boundary against code you run in it."

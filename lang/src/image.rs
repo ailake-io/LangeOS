@@ -341,6 +341,9 @@ fn provision(stage: &Path, p: &Provision) -> Result<()> {
                 g = replace_group_member(&g, grp, u);
             }
             std::fs::write(&gp, g)?;
+            // subordinate id ranges so rootless containers work for the provisioned user
+            std::fs::write(stage.join("etc/subuid"), format!("{u}:100000:65536\n"))?;
+            std::fs::write(stage.join("etc/subgid"), format!("{u}:100000:65536\n"))?;
             let home = stage.join("home").join(u);
             std::fs::create_dir_all(&home)?;
             std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700))?;
@@ -621,5 +624,40 @@ mod tests {
             n += 1;
         }
         assert!(n >= 8, "found only {n} manifests");
+    }
+
+    #[test]
+    fn every_stack_is_well_formed_and_its_shell_parses() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lang-repo/core/base-system/src/usr/share/lange/stacks");
+        let mut names = Vec::new();
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().map(|x| x == "stack").unwrap_or(false) {
+                names.push(p.file_stem().unwrap().to_string_lossy().into_owned());
+            }
+        }
+        assert!(names.len() >= 20, "found {} stacks", names.len());
+        for n in &names {
+            let text = std::fs::read_to_string(dir.join(format!("{n}.stack"))).unwrap();
+            let val = |k: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{k}=")).map(|v| v.trim_matches('"').to_string()));
+            assert!(val("DESCRIPTION").is_some_and(|d| !d.is_empty()), "{n}: DESCRIPTION");
+            assert!(val("CATEGORY").is_some(), "{n}: CATEGORY");
+            for inc in val("INCLUDES").unwrap_or_default().split_whitespace() {
+                assert!(names.iter().any(|x| x == inc), "{n}: includes unknown stack '{inc}'");
+            }
+            for pkg in val("APK").unwrap_or_default().split_whitespace() {
+                assert!(pkg.chars().all(|c| c.is_ascii_alphanumeric() || "-._+".contains(c)), "{n}: odd package name '{pkg}'");
+            }
+            // the definition is sourced by root: it must at least be valid shell
+            let ok = Command::new("sh").arg("-n").arg(dir.join(format!("{n}.stack"))).status().unwrap().success();
+            assert!(ok, "{n}: shell syntax error");
+        }
+        // no stack may open a port by itself: publishing is always the user's explicit --open
+        for n in &names {
+            let text = std::fs::read_to_string(dir.join(format!("{n}.stack"))).unwrap();
+            // only the code that runs (post), not the documentation in NOTES
+            let code = text.split("post()").nth(1).unwrap_or("");
+            assert!(!code.contains("lange-firewall") && !code.contains("nft "), "{n}: stacks must not open ports on their own");
+        }
     }
 }

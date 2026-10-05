@@ -1,0 +1,5 @@
+DESCRIPTION="memcached, localhost only"
+CATEGORY=data
+APK="memcached memcached-openrc"
+SERVICES="default:memcached"
+SIZE_HINT="~2 MB"

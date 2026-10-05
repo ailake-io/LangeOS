@@ -1,7 +1,11 @@
 #!/usr/sbin/nft -f
-# Default-deny inbound firewall: SSH (rate limited), ICMP and DHCP only.
-flush ruleset
-table inet filter {
+# LangeOS inbound firewall: deny by default, SSH (rate limited), ICMP and DHCP only. Open more ports on
+# purpose with `lange-firewall allow PORT` (files in /etc/nftables.d). Only this table is managed here:
+# docker/podman/k3s keep their own tables, and forwarding is theirs to configure (ip_forward is off by
+# default), so there is deliberately no forward chain.
+table inet lange
+delete table inet lange
+table inet lange {
   chain input {
     type filter hook input priority 0; policy drop;
     iif lo accept
@@ -11,7 +15,6 @@ table inet filter {
     ip6 nexthdr icmpv6 accept
     tcp dport 22 ct state new limit rate 10/minute accept
     udp sport 67 udp dport 68 accept
+    include "/etc/nftables.d/*.nft"
   }
-  chain forward { type filter hook forward priority 0; policy drop; }
-  chain output { type filter hook output priority 0; policy accept; }
 }

@@ -1,0 +1,6 @@
+DESCRIPTION="IPFS node (kubo), API and gateway on localhost"
+CATEGORY=blockchain
+APK="kubo kubo-openrc"
+SIZE_HINT="~85 MB"
+NOTES="Initialise as your user:  ipfs init --profile=lowpower && ipfs daemon
+API 127.0.0.1:5001 and gateway 127.0.0.1:8080 stay local; swarm port 4001 is opened only with --open 4001/tcp."

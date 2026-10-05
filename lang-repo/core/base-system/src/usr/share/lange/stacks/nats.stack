@@ -1,0 +1,5 @@
+DESCRIPTION="NATS messaging server"
+CATEGORY=data
+APK="nats-server"
+SIZE_HINT="~10 MB"
+NOTES="Run: nats-server -a 127.0.0.1 -js   (JetStream persistence). Kafka, Pulsar and Redpanda: see compose/."
