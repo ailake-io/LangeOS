@@ -597,6 +597,7 @@ lang-repo/
 - [x] Implementar o instalador adaptativo (detecção de RAM/CPU/disco, zram automático). (serviço OpenRC `lange-tune`: zram = RAM/2 se RAM ≤ 2 GB e `jobs` = nº de CPUs; validado em VM 256 MB: zram 114 MB, jobs=2; falta detecção de disco/scheduler de I/O)
 - [x] Validar o boot em VM com 256 MB de RAM (tier mínimo) e documentar consumo real. (boot via GRUB OK; ~10 MB RAM usados após o boot; `mkimage.sh`)
 - [x] Avaliar toolchain cruzada `aarch64-unknown-linux-musl` para Raspberry Pi. (avaliado: o alvo Rust instala, mas o `lang` tem deps C — zstd/lzma/ring — e precisa de `aarch64-linux-musl-gcc`; plano: receita `gcc` com `--target=aarch64-linux-musl`)
+- [ ] **No final de tudo:** plano de distribuição de atualizações para quem já instalou (canais stable/develop, repositório de receitas assinado, `lang sync && lang upgrade`, atualização de kernel/bootloader com rollback, imagens versionadas, `apk` do lado Alpine).
 - [ ] File server na edição server (a definir depois: Samba, NFS ou algo leve; foco em tamanho/segurança).
 - [ ] Filesystems além do ext4 no instalador (btrfs/xfs/f2fs) e criptografia de disco (LUKS), a definir depois.
 - [x] Documentar o processo de bootstrap completo (guia estilo LFS). (`BOOTSTRAP.md`)

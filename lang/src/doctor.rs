@@ -68,7 +68,7 @@ pub fn run() -> usize {
         "user namespaces",
         "isolated, offline builds (without them lang warns and builds unsandboxed)",
         if restrict.trim() == "1" {
-            "AppArmor blocks them: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0 (see contrib/apparmor for a narrower profile)"
+            "AppArmor blocks them: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0 (or contrib/apparmor/lang-unshare: same exposure, scoped to unshare; dev/build machines only)"
         } else {
             "enable unprivileged user namespaces in the kernel (sysctl kernel.unprivileged_userns_clone=1 / user.max_user_namespaces)"
         },

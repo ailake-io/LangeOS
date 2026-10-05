@@ -15,8 +15,9 @@ construídas pelo `lang` ainda): `gcc`, `make`, `bison`, `flex`, `python3`,
 `meson`, `ninja`, `pkg-config`, `perl`. Para imagens: `qemu-img`, `sfdisk`,
 `mke2fs`, `fakeroot`, `python3`. Para testar: `qemu-system-x86_64`.
 
-Opcional: `kernel.apparmor_restrict_unprivileged_userns=0` (Ubuntu 24.04+) ou, mais estreito, o perfil
-`contrib/apparmor/lang-unshare` (não testado) para o sandbox de build (`unshare`). Sem isso o `lang` avisa e roda sem isolamento.
+Opcional: `kernel.apparmor_restrict_unprivileged_userns=0` (Ubuntu 24.04+) ou o perfil
+`contrib/apparmor/lang-unshare` (não testado; **equivale em exposição** a desligar o sysctl, só para o
+`unshare`: use em máquina de build/dev, não em host compartilhado) para o sandbox de build (`unshare`). Sem isso o `lang` avisa e roda sem isolamento.
 Com ele, cada passo roda com o host e o rootfs alvo **somente-leitura** (só o
 diretório de build, `/tmp` e `/var/tmp` são graváveis) e **sem rede**; receitas que
 precisam baixar algo no build declaram `[build] network = true`.

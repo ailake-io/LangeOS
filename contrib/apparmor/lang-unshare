@@ -1,6 +1,13 @@
-# AppArmor profile: lets /usr/bin/unshare create user namespaces on Ubuntu 24.04+ without turning
-# off kernel.apparmor_restrict_unprivileged_userns for the whole machine (lang's build sandbox
-# runs every step under `unshare --user --map-root-user --mount --pid --net`).
+# AppArmor profile: exempts /usr/bin/unshare from Ubuntu 24.04's restriction on unprivileged user
+# namespaces (kernel.apparmor_restrict_unprivileged_userns), which lang's build sandbox needs
+# (every step runs under `unshare --user --map-root-user --mount --pid --net`).
+#
+# WARNING: this is NOT a narrow grant. Any local user who can run /usr/bin/unshare can then create
+# user namespaces, which is exactly the kernel attack surface the restriction exists to reduce. It is
+# equivalent in exposure to disabling the sysctl, only scoped to one binary. Use it on build/dev
+# machines you control, not on shared or internet-facing hosts. (A truly narrow option needs lang to
+# make the unshare() calls itself and be the only confined exception; not implemented.)
+#
 # Install once (needs root):
 #   sudo cp contrib/apparmor/lang-unshare /etc/apparmor.d/lang-unshare
 #   sudo apparmor_parser -r /etc/apparmor.d/lang-unshare
