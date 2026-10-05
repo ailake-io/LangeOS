@@ -1,0 +1,14 @@
+[package]
+name = "linux-headers"
+version = "6.18.55"
+description = "Sanitized Linux kernel uapi headers (kernel.org, Alpine-style)"
+license = "GPL-2.0-only WITH Linux-syscall-note"
+
+[source]
+url = "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.55.tar.xz"
+sha256 = "f410638061a165c12f42ab871d2f3fcd525515359b5faeee80969cff84524df9"
+
+[build]
+steps = [
+    "make headers_install INSTALL_HDR_PATH=$DESTDIR/usr",
+]

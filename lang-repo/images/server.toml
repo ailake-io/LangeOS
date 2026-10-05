@@ -1,0 +1,9 @@
+# Server edition: terminal only (no GUI/DRM), remote access by SSH key, time sync, basic tools.
+# Use with: lang image build --target server --ssh-key ~/.ssh/id_ed25519.pub
+# (docker and wsl are the same system without kernel/init, for containers and WSL.)
+kind = "qcow2"
+disk_mb = 2048
+max_mb = 400
+packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "alpine-keys", "zlib", "lang", "libcap", "openrc", "base-system", "doas", "grub", "linux-kernel"]
+apk = ["e2fsprogs", "dropbear", "dropbear-openrc", "chrony", "chrony-openrc", "htop", "nano", "curl", "tmux", "iproute2", "nftables", "tzdata"]
+services = ["default:dropbear", "default:chronyd", "default:lange-firewall"]

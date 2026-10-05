@@ -1,0 +1,20 @@
+[package]
+name = "ca-certificates"
+version = "2026-09-30"
+description = "Mozilla CA certificate bundle (via curl.se), split certs + OpenSSL hash links"
+license = "MPL-2.0"
+
+[source]
+url = "https://curl.se/ca/cacert.pem"
+sha256 = "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505"
+
+[build]
+steps = [
+    "install -D -m 644 $LANG_SOURCE $DESTDIR/etc/ssl/certs/ca-certificates.crt",
+    "ln -sf certs/ca-certificates.crt $DESTDIR/etc/ssl/cert.pem",
+    # split the bundle into individual certs, then generate OpenSSL's
+    # <subject-hash>.N symlinks with the host c_rehash (build-time tool,
+    # same deviation class as host gcc/meson).
+    "awk -v out=\"$DESTDIR/etc/ssl/certs\" 'BEGIN{c=0;f=0} /-----BEGIN CERTIFICATE-----/{c++;f=1} f{print > (out \"/cert-\" c \".pem\")}' $LANG_SOURCE",
+    "c_rehash $DESTDIR/etc/ssl/certs",
+]

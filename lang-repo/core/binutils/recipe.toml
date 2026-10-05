@@ -1,0 +1,33 @@
+[package]
+name = "binutils"
+version = "2.47"
+description = "GNU binutils (as/ld/...) targeting x86_64-linux-musl; static musl binaries"
+license = "GPL-3.0-or-later"
+
+[source]
+url = "https://ftp.gnu.org/gnu/binutils/binutils-2.47.tar.xz"
+sha256 = "154ab23b60070e8f27013c22977f1129425d67d1e8acd6e13010e617811e4cff"
+
+[dependencies]
+build = ["musl"]
+run = ["musl"]
+
+[build]
+steps = [
+    # C-only codebase: built with the rootfs musl via the rewritten specs file,
+    # fully static so the tools run anywhere (host test root or chroot).
+    # binutils links programs through libtool, which drops a plain -static
+    # flag, and its target-side sub-configures run gcc directly, so a wrapper
+    # script that always injects -static is the reliable way to force it.
+    "sed \"s|/usr|$LANG_ROOT/usr|g\" $LANG_ROOT/usr/lib/musl-gcc.specs > musl-host.specs",
+    "printf '#!/bin/sh\\nexec gcc -specs %s/musl-host.specs -static \"$@\"\\n' \"$PWD\" > cc-musl && chmod +x cc-musl",
+    "mkdir build && cd build && CC=\"$PWD/../cc-musl\" ../configure --prefix=/usr --target=x86_64-linux-musl --with-sysroot=/ --disable-nls --disable-werror --disable-shared --disable-plugins --disable-gprofng --enable-64-bit-bfd --enable-deterministic-archives",
+    "make -C build -j${JOBS:-4}",
+    "make -C build DESTDIR=$DESTDIR install",
+    # texinfo's dir index is a generated file; packages must not ship it
+    # (every info-using package would collide on it).
+    "rm -f $DESTDIR/usr/share/info/dir",
+    # target-prefixed install puts the tools in /usr/x86_64-linux-musl/bin; expose them
+    # unprefixed so cc-rs, cargo and make find ar/ld/ranlib/... in PATH
+    "for t in ar as ld ld.bfd nm objcopy objdump ranlib readelf strip; do ln -sf ../x86_64-linux-musl/bin/$t $DESTDIR/usr/bin/$t; done",
+]

@@ -1,0 +1,4 @@
+#!/sbin/openrc-run
+description="Satisfies services that need the dev service (devtmpfs is mounted by the kernel)"
+depend() { provide dev; need sysfs; }
+start() { return 0; }

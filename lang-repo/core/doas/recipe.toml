@@ -1,0 +1,25 @@
+[package]
+name = "doas"
+version = "6.8.2"
+description = "OpenDoas: minimal sudo replacement (setuid, shadow auth, no PAM); rules in /etc/doas.conf"
+license = "ISC"
+
+[source]
+url = "https://github.com/Duncaen/OpenDoas/releases/download/v6.8.2/opendoas-6.8.2.tar.xz"
+sha256 = "4e98828056d6266bd8f2c93e6ecf12a63a71dbfd70a5ea99ccd4ab6d0745adf0"
+
+[dependencies]
+build = ["musl", "linux-headers"]
+run = ["musl"]
+
+[build]
+steps = [
+    "sed \"s|/usr|$LANG_ROOT/usr|g\" $LANG_ROOT/usr/lib/musl-gcc.specs > musl-host.specs",
+    "printf '#!/bin/sh\\nexec gcc -specs %s/musl-host.specs -static \"$@\"\\n' \"$PWD\" > cc-musl && chmod +x cc-musl",
+    # bison on the host is a build-time tool (parse.y), documented deviation like meson/ninja
+    "CC=\"$PWD/cc-musl\" ./configure --prefix=/usr --sysconfdir=/etc --with-shadow --without-pam --with-timestamp",
+    "make -j${JOBS:-4} CC=\"$PWD/cc-musl\"",
+    # setuid root, installed by hand: `make install` would chown, which an unprivileged build cannot do
+    "install -D -m 4755 doas $DESTDIR/usr/bin/doas",
+    "install -D -m 644 doas.conf.5 $DESTDIR/usr/share/man/man5/doas.conf.5 && install -D -m 644 doas.1 $DESTDIR/usr/share/man/man1/doas.1",
+]

@@ -1,0 +1,25 @@
+[package]
+name = "world-greeter"
+version = "1.0.0"
+description = "Greets the world; depends on hello"
+license = "MIT"
+
+[source]
+url = "world-greeter-1.0.0.tar.gz"
+sha256 = "5d80cf3fc0ea6fe2ea76bcff79bcc7110568b1e2740e2730d29e8b84f9045b04"
+
+[features]
+default = ["color"]
+color = { configure = "-DENABLE_COLOR" }
+
+[dependencies]
+build = ["hello"]
+run = ["hello"]
+
+[build]
+steps = [
+    "cc $FEATURE_FLAGS -O2 -o world-greeter main.c",
+    "mkdir -p $DESTDIR/usr/bin",
+    "cp world-greeter $DESTDIR/usr/bin/world-greeter",
+    "chmod +x $DESTDIR/usr/bin/world-greeter",
+]

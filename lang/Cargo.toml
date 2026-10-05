@@ -1,0 +1,19 @@
+[package]
+name = "lang"
+version = "0.1.0"
+edition = "2021"
+description = "LangeOS source-based package manager"
+
+[dependencies]
+anyhow = "1"
+bzip2 = "0.4"
+clap = { version = "4", features = ["derive"] }
+flate2 = "1"
+lzma-rs = "0.3"
+minisign-verify = "0.3.0"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tar = "0.4"
+toml = "0.8"
+ureq = "2"
+zstd = "0.13"

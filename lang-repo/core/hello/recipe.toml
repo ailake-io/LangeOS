@@ -1,0 +1,12 @@
+[package]
+name = "hello"
+version = "1.0.0"
+description = "Minimal hello script package"
+license = "MIT"
+
+[build]
+steps = [
+    "mkdir -p $DESTDIR/usr/bin",
+    "printf '#!/bin/sh\\necho hello from LangeOS\\n' > $DESTDIR/usr/bin/hello",
+    "chmod +x $DESTDIR/usr/bin/hello",
+]

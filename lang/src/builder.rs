@@ -1,0 +1,141 @@
+use crate::recipe::Recipe;
+use crate::{fetch, sandbox};
+use anyhow::{bail, Context, Result};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// Extract the source (if any), run the build steps with DESTDIR pointing at
+/// a staging dir, and return the staging dir. Nothing outside
+/// <root>/var/cache/lang/build is touched.
+pub fn build(
+    root: &Path,
+    recipe: &Recipe,
+    recipe_dir: &Path,
+    feature_flags: &str,
+    extra_env: &[(String, String)],
+) -> Result<PathBuf> {
+    let name = &recipe.package.name;
+    let base = root
+        .join("var/cache/lang/build")
+        .join(format!("{}-{}", name, recipe.package.version));
+    if base.exists() {
+        std::fs::remove_dir_all(&base)?;
+    }
+    let work = base.join("src");
+    let staging = base.join("staging");
+    std::fs::create_dir_all(&work)?;
+    std::fs::create_dir_all(&staging)?;
+
+    let mut source_file: Option<PathBuf> = None;
+    let cwd = if let Some(source) = &recipe.source {
+        let cache_dir = root.join("var/cache/lang/sources");
+        let fetched = fetch::fetch_source(source, recipe_dir, &cache_dir)?;
+        if is_archive(&fetched) {
+            extract(&fetched, &work)?;
+            source_file = Some(fetched);
+            single_dir(&work)?.unwrap_or_else(|| work.clone())
+        } else {
+            // Raw file source (e.g. cacert.pem): no extraction; the path is
+            // exposed to build steps as $LANG_SOURCE.
+            source_file = Some(fetched);
+            work.clone()
+        }
+    } else {
+        work.clone()
+    };
+
+    let abs_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    for step in &recipe.build.steps {
+        println!("  $ {}", step);
+        let mut cmd = sandbox::command(step, &abs_root, &base, recipe.build.network);
+        cmd.current_dir(&cwd)
+            .env("DESTDIR", &staging)
+            .env("FEATURE_FLAGS", feature_flags)
+            .env("LANG_ROOT", &abs_root)
+            .envs(extra_env.iter().map(|(k, v)| (k, v)));
+        if let Some(f) = &source_file {
+            cmd.env("LANG_SOURCE", f);
+        }
+        let output = cmd
+            .output()
+            .with_context(|| format!("running build step: {}", step))?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !stdout.trim().is_empty() {
+            print!("{}", stdout);
+        }
+        if !output.status.success() {
+            bail!(
+                "build step failed with {}: {}\nstderr:\n{}",
+                output.status,
+                step,
+                stderr
+            );
+        }
+        if !stderr.trim().is_empty() {
+            eprint!("{}", stderr);
+        }
+    }
+
+    Ok(staging)
+}
+
+fn is_archive(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    name.ends_with(".tar")
+        || name.ends_with(".tar.gz")
+        || name.ends_with(".tgz")
+        || name.ends_with(".tar.bz2")
+        || name.ends_with(".tbz2")
+        || name.ends_with(".tar.xz")
+        || name.ends_with(".txz")
+        || name.ends_with(".tar.zst")
+        || name.ends_with(".tar.zstd")
+}
+
+fn extract(tarball: &Path, dest: &Path) -> Result<()> {
+    let name = tarball
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let file = std::fs::File::open(tarball)?;
+    let reader: Box<dyn Read> = if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+        Box::new(flate2::read::GzDecoder::new(file))
+    } else if name.ends_with(".tar.bz2") || name.ends_with(".tbz2") {
+        Box::new(bzip2::read::BzDecoder::new(file))
+    } else if name.ends_with(".tar.xz") || name.ends_with(".txz") {
+        // Pure-Rust xz decoder (lzma-rs) so the musl-target build needs no
+        // system liblzma. Decompresses to memory: fine for source tarballs.
+        let mut input = std::io::BufReader::new(file);
+        let mut data = Vec::new();
+        lzma_rs::xz_decompress(&mut input, &mut data)
+            .map_err(|e| anyhow::anyhow!("xz decompression of {} failed: {}", name, e))?;
+        Box::new(std::io::Cursor::new(data))
+    } else if name.ends_with(".tar.zst") || name.ends_with(".tar.zstd") {
+        Box::new(zstd::stream::read::Decoder::new(file)?)
+    } else if name.ends_with(".tar") {
+        Box::new(file)
+    } else {
+        bail!(
+            "unsupported archive '{}': supported formats are .tar, .tar.gz, .tar.bz2, .tar.xz, .tar.zst",
+            name
+        );
+    };
+    tar::Archive::new(reader).unpack(dest)?;
+    Ok(())
+}
+
+/// Tarballs conventionally contain a single top-level directory; if so, build
+/// steps run inside it.
+fn single_dir(dir: &Path) -> Result<Option<PathBuf>> {
+    let entries: Vec<std::fs::DirEntry> = std::fs::read_dir(dir)?
+        .collect::<std::io::Result<_>>()?;
+    if entries.len() == 1 && entries[0].path().is_dir() {
+        Ok(Some(entries[0].path()))
+    } else {
+        Ok(None)
+    }
+}

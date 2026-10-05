@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+description="DHCP on every wired interface (BusyBox udhcpc, keeps retrying in the background)"
+# Never fails the boot: with no cable the lease arrives later, and services that need `net`
+# (dropbear, chronyd) still start. Wi-Fi is handled by iwd where installed.
+depend() { provide net; need localmount; }
+start() {
+    ip link set lo up 2>/dev/null
+    for d in /sys/class/net/*; do
+        n=${d##*/}
+        case "$n" in lo|wlan*|wl*|docker*|veth*|br*|virbr*|tun*|tap*) continue ;; esac
+        [ -e "$d/wireless" ] && continue
+        ip link set "$n" up 2>/dev/null
+        udhcpc -i "$n" -b -p "/run/udhcpc.$n.pid" -s /usr/share/udhcpc/default.script >/dev/null 2>&1
+    done
+    return 0
+}
+stop() {
+    for p in /run/udhcpc.*.pid; do [ -f "$p" ] && kill "$(cat "$p")" 2>/dev/null; rm -f "$p"; done
+    return 0
+}

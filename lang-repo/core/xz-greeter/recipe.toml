@@ -1,0 +1,20 @@
+[package]
+name = "xz-greeter"
+version = "1.0.0"
+description = "Greets from a .tar.xz source; exercises lang.toml config"
+license = "MIT"
+
+[source]
+url = "xz-greeter-1.0.0.tar.xz"
+sha256 = "0f095733779d3f408e0cffaffa54bc7fa1e9a3099d8e05a43eadab13cf6e36fa"
+
+[features]
+shout = { configure = "-DSHOUT" }
+
+[build]
+steps = [
+    "cc $FEATURE_FLAGS $CFLAGS -O2 -o xz-greeter main.c $LDFLAGS",
+    "mkdir -p $DESTDIR/usr/bin $DESTDIR/usr/share/xz-greeter",
+    "cp xz-greeter $DESTDIR/usr/bin/xz-greeter",
+    "echo \"jobs=$JOBS cflags=$CFLAGS\" > $DESTDIR/usr/share/xz-greeter/build-info",
+]

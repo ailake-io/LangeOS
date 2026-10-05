@@ -1,0 +1,43 @@
+[package]
+name = "linux-kernel"
+version = "6.18.55"
+description = "Linux kernel, minimal config for virtio/QEMU boot (bzImage + modules)"
+license = "GPL-2.0-only"
+
+[source]
+url = "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.55.tar.xz"
+sha256 = "f410638061a165c12f42ab871d2f3fcd525515359b5faeee80969cff84524df9"
+
+# desktop: DRM/KMS + input + USB for a Wayland session. virtio/bochs/simple drivers are
+# built in (VM, firmware framebuffer); real GPUs are modules, autoloaded by udev.
+[features]
+desktop = { configure = "--enable DRM --enable DRM_FBDEV_EMULATION --enable DRM_VIRTIO_GPU --enable DRM_BOCHS --enable DRM_SIMPLEDRM --module DRM_I915 --module DRM_AMDGPU --enable VT --enable FRAMEBUFFER_CONSOLE --enable INPUT_EVDEV --enable VIRTIO_INPUT --enable HID_GENERIC --enable USB_SUPPORT --enable USB --enable USB_XHCI_HCD --enable USB_HID --enable MEMFD_CREATE" }
+
+# gaming: sound, 32-bit binaries (Steam/Proton via Flatpak runtimes), NTSYNC (Wine), gamepads.
+# Everything but IA32 is a module, autoloaded by udev.
+gaming = { configure = "--enable SOUND --enable SND --module SND_HDA_INTEL --module SND_HDA_CODEC_HDMI --module SND_HDA_CODEC_REALTEK --module SND_USB_AUDIO --module SND_VIRTIO --enable IA32_EMULATION --module NTSYNC --enable INPUT_JOYSTICK --module JOYSTICK_XPAD --module HID_SONY --module HID_PLAYSTATION --module HID_NINTENDO --module HID_STEAM --module INPUT_JOYDEV --module INPUT_UINPUT --module INPUT_FF_MEMLESS" }
+
+# wifi: cfg80211/mac80211 + common PCIe drivers as modules, the crypto API/keyring bits iwd needs; hwsim = virtual radios for VM tests
+wifi = { configure = "--enable WIRELESS --enable WLAN --enable WLAN_VENDOR_INTEL --enable WLAN_VENDOR_REALTEK --enable WLAN_VENDOR_ATH --enable ATH_COMMON --enable CFG80211 --enable MAC80211 --enable RFKILL --module MAC80211_HWSIM --module IWLWIFI --module IWLMVM --module RTW88 --module RTW88_PCI --module RTW89 --module RTW89_PCI --module ATH10K --module ATH10K_PCI --enable CRYPTO_USER_API_HASH --enable CRYPTO_USER_API_SKCIPHER --enable CRYPTO_USER_API_RNG --enable CRYPTO_USER_API_AEAD --enable CRYPTO_ECB --enable CRYPTO_CBC --enable CRYPTO_CMAC --enable CRYPTO_HMAC --enable CRYPTO_SHA1 --enable CRYPTO_SHA256 --enable CRYPTO_SHA512 --enable CRYPTO_MD4 --enable CRYPTO_MD5 --enable CRYPTO_AES --enable CRYPTO_DES --enable CRYPTO_ARC4 --enable KEY_DH_OPERATIONS --enable ASYMMETRIC_KEY_TYPE --enable ASYMMETRIC_PUBLIC_KEY_SUBTYPE --enable X509_CERTIFICATE_PARSER --enable PKCS7_MESSAGE_PARSER --enable PKCS8_PRIVATE_KEY_PARSER --enable CRYPTO_RSA" }
+
+[build]
+steps = [
+    "make defconfig",
+    # Minimal kernel per spec §1: virtio boot (no initramfs), serial console,
+    # devtmpfs, ext4. Bloat disabled. pahole is absent on the host, so
+    # DEBUG_INFO (and thus BTF) is off.
+    "scripts/config --enable VIRTIO --enable VIRTIO_PCI --enable VIRTIO_BLK --enable VIRTIO_NET --enable PCI_MSI --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable EXT4_FS --enable TTY --enable SERIAL_8250 --enable SERIAL_8250_CONSOLE --enable BLK_DEV_INITRD --disable SOUND --disable DRM --disable DEBUG_INFO --disable WIRELESS --disable WLAN --disable INFINIBAND --disable SCSI --disable MD --disable NFS_FS --disable USB_SUPPORT --disable MEDIA_SUPPORT --disable XEN --disable MTD --disable PCMCIA --enable SWAP --enable ZSMALLOC --enable ZRAM --disable DEBUG_ENTRY --disable UNWINDER_ORC --enable UNWINDER_FRAME_POINTER --disable X86_KERNEL_IBT --disable MITIGATION_RETPOLINE --disable MITIGATION_RETHUNK --disable MITIGATION_CALL_DEPTH_TRACKING --disable MITIGATION_SLS --disable LIVEPATCH --disable BPF_SYSCALL --disable DEBUG_INFO_BTF",
+    # Hardening (security focus): KASLR, strict RWX, usercopy/heap hardening, YAMA, no /dev/mem,
+    # no kexec/hibernation, vsyscall off, unprivileged BPF off. Performance: BBR + fq, zstd-compressed
+    # image when the host has zstd (smaller, fast to unpack).
+    "scripts/config --enable RANDOMIZE_BASE --enable RANDOMIZE_MEMORY --enable STRICT_KERNEL_RWX --enable STRICT_MODULE_RWX --enable HARDENED_USERCOPY --enable FORTIFY_SOURCE --enable INIT_ON_ALLOC_DEFAULT_ON --enable SLAB_FREELIST_RANDOM --enable SLAB_FREELIST_HARDENED --enable SHUFFLE_PAGE_ALLOCATOR --enable VMAP_STACK --enable STACKPROTECTOR_STRONG --enable SECURITY --enable SECURITY_YAMA --enable SECURITY_DMESG_RESTRICT --enable BPF_UNPRIV_DEFAULT_OFF --enable STRICT_DEVMEM --enable IO_STRICT_DEVMEM --disable DEVMEM --disable DEVKMEM --disable KEXEC --disable KEXEC_FILE --disable HIBERNATION --disable LEGACY_VSYSCALL_XONLY --enable LEGACY_VSYSCALL_NONE --disable MODIFY_LDT_SYSCALL --disable COMPAT_BRK --disable PROC_KCORE --disable X86_MSR --enable TCP_CONG_BBR --enable NET_SCH_FQ --enable NETFILTER --enable NF_TABLES --enable NF_TABLES_INET --enable NFT_CT --enable NFT_LIMIT",
+    "command -v zstd >/dev/null && scripts/config --enable KERNEL_ZSTD || true",
+    "[ -z \"$FEATURE_FLAGS\" ] || scripts/config $FEATURE_FLAGS",
+    "make olddefconfig",
+    # objtool (forced by static calls) needs libelf headers: host prerequisite (libelf-dev)
+    "make -j${JOBS:-4} bzImage modules",
+    "install -D arch/x86/boot/bzImage $DESTDIR/boot/vmlinuz-langeos",
+    "PATH=\"/usr/sbin:/sbin:$PATH\" make modules_install INSTALL_MOD_PATH=$DESTDIR",
+    "install -D System.map $DESTDIR/boot/System.map-langeos",
+    "install -D .config $DESTDIR/boot/config-langeos",
+]

@@ -1,0 +1,27 @@
+[package]
+name = "busybox"
+version = "1.38.0"
+description = "BusyBox: tiny versions of many common UNIX utilities in a single static binary"
+license = "GPL-2.0-only"
+
+[source]
+url = "https://busybox.net/downloads/busybox-1.38.0.tar.bz2"
+sha256 = "34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2"
+
+[dependencies]
+build = ["musl", "linux-headers"]
+run = ["musl"]
+
+[build]
+steps = [
+    "make defconfig",
+    # CONFIG_TC off: kernel >= 6.15 removed the CBQ qdisc from uapi headers.
+    # CONFIG_START_STOP_DAEMON off: the real tool belongs to the openrc package.
+    "sed -i -e 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' -e 's/^CONFIG_WERROR=y/# CONFIG_WERROR is not set/' -e 's/^CONFIG_TC=y/# CONFIG_TC is not set/' -e 's/^CONFIG_START_STOP_DAEMON=y/# CONFIG_START_STOP_DAEMON is not set/' .config",
+    # Compile+link against the rootfs musl via a rewritten musl-gcc specs file.
+    # Kernel headers come from the linux-headers package at $LANG_ROOT/usr/include.
+    "sed \"s|/usr|$LANG_ROOT/usr|g\" $LANG_ROOT/usr/lib/musl-gcc.specs > musl-host.specs",
+    "make -j${JOBS:-4} CC=\"gcc -specs $PWD/musl-host.specs\"",
+    # kbuild's if_changed relinks if CC differs between make invocations.
+    "make CONFIG_PREFIX=$DESTDIR CC=\"gcc -specs $PWD/musl-host.specs\" install",
+]

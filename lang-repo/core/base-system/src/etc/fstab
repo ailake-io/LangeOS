@@ -1,0 +1,7 @@
+# <fs>     <mount>   <type>    <options>                              <dump> <pass>
+proc       /proc     proc      nosuid,nodev,noexec,hidepid=2           0 0
+sysfs      /sys      sysfs     nosuid,nodev,noexec                     0 0
+devtmpfs   /dev      devtmpfs  nosuid,mode=0755                        0 0
+tmpfs      /dev/shm  tmpfs     nosuid,nodev,noexec,mode=1777           0 0
+tmpfs      /tmp      tmpfs     nosuid,nodev,mode=1777,size=50%         0 0
+# add noexec to /tmp on servers that do not build software: nosuid,nodev,noexec

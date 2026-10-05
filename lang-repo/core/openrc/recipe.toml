@@ -1,0 +1,30 @@
+[package]
+name = "openrc"
+version = "0.63.2"
+description = "OpenRC init system and service manager (LangeOS init), static musl binaries"
+license = "BSD-2-Clause"
+
+[source]
+url = "https://github.com/OpenRC/openrc/archive/refs/tags/0.63.2.tar.gz"
+sha256 = "a8a890338952202b5893c53b639b098850279a7149e2fc4d42515283facd00e8"
+
+[dependencies]
+build = ["musl", "libcap", "linux-headers"]
+run = ["musl", "libcap", "busybox"]
+
+[build]
+steps = [
+    "sed \"s|/usr|$LANG_ROOT/usr|g\" $LANG_ROOT/usr/lib/musl-gcc.specs > musl-host.specs",
+    # Static musl binaries: a static PID 1 and service tools run everywhere.
+    # The wrapper drops -static when linking shared objects (none are built
+    # with default_library=static, but meson probes several link styles).
+    "printf '#!/bin/sh\\nfor a in \"$@\"; do case \"$a\" in -shared|*.so|*.so.*) exec gcc -specs %s/musl-host.specs \"$@\";; esac; done\\nexec gcc -specs %s/musl-host.specs -static \"$@\"\\n' \"$PWD\" \"$PWD\" > cc-musl && chmod +x cc-musl",
+    # meson + ninja on the host are build-time tools (documented deviation).
+    # PKG_CONFIG_LIBDIR/SYSROOT_DIR point pkg-config at the rootfs musl libs.
+    "PATH=\"$HOME/.local/bin:$PATH\" CC=\"$PWD/cc-musl\" PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=\"$LANG_ROOT/usr/lib/pkgconfig\" PKG_CONFIG_SYSROOT_DIR=\"$LANG_ROOT\" meson setup build --prefix=/usr --sysconfdir=/etc -Ddefault_library=static -Dpam=false -Daudit=disabled -Dselinux=disabled -Dnewnet=false -Dbash-completions=false -Dzsh-completions=false -Dbranding='\"LangeOS\"'",
+    "PATH=\"$HOME/.local/bin:$PATH\" ninja -C build",
+    "PATH=\"$HOME/.local/bin:$PATH\" meson install -C build",
+    # services needing tools BusyBox lacks (loadkeys/dumpkeys, sysctl --system)
+    # or a network stack config not shipped yet: drop from default runlevels
+    "rm -f $DESTDIR/etc/runlevels/boot/keymaps $DESTDIR/etc/runlevels/boot/save-keymaps $DESTDIR/etc/runlevels/boot/sysctl $DESTDIR/etc/runlevels/default/netmount",
+]

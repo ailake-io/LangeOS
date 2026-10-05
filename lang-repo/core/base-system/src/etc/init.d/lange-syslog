@@ -1,0 +1,8 @@
+#!/sbin/openrc-run
+description="System logger: BusyBox syslogd, /var/log/messages, 3 rotated files of 1 MB"
+# syslogd/klogd/crond daemonize themselves and write /run/<name>.pid: start-stop-daemon
+# --background segfaults in our OpenRC build (see BOOTSTRAP.md), so it is not used here.
+command=/usr/bin/syslogd
+command_args="-S -O /var/log/messages -b 3 -s 1024"
+pidfile=/run/syslogd.pid
+depend() { need localmount; provide logger; }

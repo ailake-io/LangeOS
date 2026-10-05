@@ -1,0 +1,59 @@
+[package]
+name = "base-layout"
+version = "0.3"
+description = "LangeOS FHS skeleton: directory tree, passwd/group, merged-usr symlinks, init config"
+license = "MIT"
+
+[build]
+steps = [
+    "install -d $DESTDIR/etc $DESTDIR/proc $DESTDIR/sys $DESTDIR/dev $DESTDIR/run $DESTDIR/var $DESTDIR/usr/bin $DESTDIR/usr/sbin $DESTDIR/usr/lib $DESTDIR/boot",
+    "install -d -m 1777 $DESTDIR/tmp",
+    "install -d -m 700 $DESTDIR/root",
+    "ln -s usr/bin $DESTDIR/bin",
+    "ln -s usr/bin $DESTDIR/sbin",
+    "ln -s usr/lib $DESTDIR/lib",
+    "install -d -m 755 $DESTDIR/home && ln -s ../run $DESTDIR/var/run",
+    # accounts: root is locked (no default password); the first user is created by lange-setup
+    "printf 'root:x:0:0:root:/root:/bin/sh\nmessagebus:x:100:100:D-Bus:/:/sbin/nologin\nchrony:x:102:102:chrony:/var/log/chrony:/sbin/nologin\nnobody:x:65534:65534:nobody:/:/sbin/nologin\n' > $DESTDIR/etc/passwd",
+    "printf 'root:!:19000:0:99999:7:::\nmessagebus:!:19000:0:99999:7:::\nchrony:!:19000:0:99999:7:::\nnobody:!:19000:0:99999:7:::\n' > $DESTDIR/etc/shadow && chmod 600 $DESTDIR/etc/shadow",
+    "printf 'root:x:0:\ntty:x:5:\ndisk:x:6:\nwheel:x:10:\nvideo:x:12:\nuucp:x:14:\naudio:x:18:\nkvm:x:34:\nmessagebus:x:100:\nchrony:x:102:\ninput:x:101:\nseat:x:102:\nnogroup:x:65534:\n' > $DESTDIR/etc/group",
+    "printf '/bin/sh\n' > $DESTDIR/etc/shells",
+    "printf '127.0.0.1 localhost\n::1 localhost\n' > $DESTDIR/etc/hosts",
+    "printf 'NAME=\"LangeOS\"\nID=langeos\nPRETTY_NAME=\"LangeOS\"\n' > $DESTDIR/etc/os-release",
+    "printf 'langeos\\n' > $DESTDIR/etc/hostname",
+    # busybox init hands off to openrc, then spawns gettys (serial + tty1)
+    "printf '%s\\n' '::sysinit:/sbin/openrc sysinit' '::wait:/sbin/openrc boot' '::wait:/sbin/openrc default' '::wait:/usr/libexec/lange-consoles' 'tty1::respawn:/usr/libexec/lange-getty 38400 tty1' '::shutdown:/sbin/openrc shutdown' '::ctrlaltdel:/sbin/reboot' > $DESTDIR/etc/inittab",
+    "printf '%s\\n' tty1 tty2 tty3 tty4 tty5 tty6 ttyS0 > $DESTDIR/etc/securetty",
+    # networking: BusyBox udhcpc + a minimal lease script, started by an OpenRC service
+    "install -d $DESTDIR/usr/share/udhcpc $DESTDIR/etc/init.d $DESTDIR/etc/runlevels/default",
+    "printf '%s\\n' '#!/bin/sh' 'case \"$1\" in bound|renew)' '  ip addr add $ip/${mask:-24} dev $interface' '  [ -n \"$router\" ] && ip route replace default via ${router%% *}' '  : > /etc/resolv.conf; for d in $dns; do echo \"nameserver $d\" >> /etc/resolv.conf; done;;' 'esac' > $DESTDIR/usr/share/udhcpc/default.script && chmod +x $DESTDIR/usr/share/udhcpc/default.script",
+    # empty apk database (spec §3.8: /lib/apk/db is apk's own; lang only reads it)
+    "install -d $DESTDIR/usr/lib/apk/db $DESTDIR/usr/lib/apk/exec $DESTDIR/var/cache/apk $DESTDIR/etc/apk/keys && : > $DESTDIR/usr/lib/apk/db/installed && : > $DESTDIR/etc/apk/world",
+
+    # adaptive first-boot tuning (spec §5.5): zram sized from RAM, lang jobs from CPUs
+    '''cat > $DESTDIR/etc/init.d/lange-tune <<'EOF'
+#!/sbin/openrc-run
+description="Adaptive tuning: zram swap by RAM, I/O scheduler by disk type, lang build jobs by CPUs"
+depend() { before localmount; }
+start() {
+    mem=$(sed -n 's/^MemTotal: *\([0-9]*\) kB/\1/p' /proc/meminfo); mem=$((mem / 1024))
+    cpus=$(grep -c '^processor' /proc/cpuinfo)
+    # <= 2 GB RAM: compressed swap in RAM sized at half of it
+    if [ "$mem" -le 2048 ] && [ -e /sys/block/zram0/disksize ]; then
+        echo $((mem / 2))M > /sys/block/zram0/disksize && mkswap /dev/zram0 >/dev/null && swapon -p 100 /dev/zram0
+        einfo "zram swap $((mem / 2)) MB (RAM ${mem} MB)"
+    fi
+    # I/O scheduler: none for NVMe/virtio-like devices (they queue on their own), mq-deadline for rotating disks
+    for q in /sys/block/*/queue; do
+        [ -w "$q/scheduler" ] || continue
+        if [ "$(cat "$q/rotational")" = 1 ]; then sch=mq-deadline; else sch=none; fi
+        echo "$sch" > "$q/scheduler" 2>/dev/null
+    done
+    # zram swap is cheap: swap eagerly
+    [ -e /sys/block/zram0/disksize ] && sysctl -q vm.swappiness=100
+    mkdir -p /etc/lang
+    [ -e /etc/lang/lang.toml ] || printf '[build]\njobs = %s\n' "$cpus" > /etc/lang/lang.toml
+}
+EOF
+chmod +x $DESTDIR/etc/init.d/lange-tune; install -d $DESTDIR/etc/runlevels/boot; ln -s /etc/init.d/lange-tune $DESTDIR/etc/runlevels/boot/lange-tune''',
+]

@@ -1,0 +1,5 @@
+#!/sbin/openrc-run
+description="Default-deny inbound firewall (nftables, /etc/nftables.nft)"
+depend() { before net; need localmount; }
+start() { ebegin "Loading nftables rules"; nft -f /etc/nftables.nft; eend $?; }
+stop() { ebegin "Flushing nftables rules"; nft flush ruleset; eend $?; }

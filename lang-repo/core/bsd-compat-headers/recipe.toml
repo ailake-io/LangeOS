@@ -1,0 +1,18 @@
+[package]
+name = "bsd-compat-headers"
+version = "0.7.2"
+description = "BSD sys/cdefs.h, sys/queue.h, sys/tree.h missing from musl (needed by gnulib/grub)"
+license = "BSD-3-Clause"
+
+[source]
+url = "bsd-compat-headers-0.7.2.tar.gz"
+sha256 = "9e02bcf4e3508dff98fba01a935caeebeeeb0dfa0af0eaf68639f8f11cec1fb2"
+
+[dependencies]
+build = ["musl"]
+
+[build]
+steps = [
+    "install -d $DESTDIR/usr/include/sys",
+    "install -m 644 cdefs.h queue.h tree.h $DESTDIR/usr/include/sys/",
+]

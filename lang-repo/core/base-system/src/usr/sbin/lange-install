@@ -1,0 +1,133 @@
+#!/bin/sh
+# lange-install: install LangeOS from the live ISO to a disk.
+#   GPT layout: 1 MiB BIOS boot, 256 MiB EFI system partition (FAT32), the rest ext4 root.
+#   Bootable on BIOS (GRUB i386-pc) and UEFI (GRUB x86_64-efi, removable path EFI/BOOT/BOOTX64.EFI).
+# usage: lange-install [DISK]        (as root; DESTROYS the disk; accounts are created on first boot)
+set -e
+umask 022   # doas/login set 027: the new system's /home, /etc/fstab, grub.cfg must stay world-readable
+[ "$(id -u)" = 0 ] || { echo "run as root: doas lange-install"; exit 1; }
+
+say() { printf '%s\n' "$*"; }
+die() { say "error: $*"; exit 1; }
+MEDIA=/media/cdrom TARGET=/mnt/target
+
+# --- locate the install media (kernel + GRUB modules live on it, not in the RAM root) ---
+mkdir -p "$MEDIA"
+if ! ls "$MEDIA"/boot/vmlinuz-* >/dev/null 2>&1; then
+    for d in /dev/sr0 /dev/sr1 /dev/cdrom; do
+        [ -b "$d" ] && mount -t iso9660 -o ro "$d" "$MEDIA" 2>/dev/null && break
+    done
+fi
+KERNEL=$(ls "$MEDIA"/boot/vmlinuz-* 2>/dev/null | head -n1) || true
+[ -n "$KERNEL" ] || die "install media not found (boot the ISO and keep it attached)"
+K=$(basename "$KERNEL")
+for t in sgdisk mke2fs mkfs.vfat blkid grub-mkimage grub-bios-setup; do
+    command -v "$t" >/dev/null || die "missing tool: $t"
+done
+
+# --- choose the disk ---
+if [ -n "$1" ]; then DISK=$1; else
+    say "Disks:"
+    for b in /sys/block/*; do
+        n=${b##*/}
+        case "$n" in loop*|ram*|zram*|sr*|fd*|dm-*) continue ;; esac
+        sz=$(( $(cat "$b/size") / 2048 ))
+        say "  /dev/$n  ${sz} MB  $(cat "$b/device/model" 2>/dev/null)"
+    done
+    printf 'Install to which disk (e.g. /dev/vda)? '; read -r DISK
+fi
+[ -b "$DISK" ] || die "$DISK is not a block device"
+case "$DISK" in *[0-9]) PART="${DISK}p" ;; *) PART="$DISK" ;; esac   # nvme0n1 -> nvme0n1p1
+say ""
+say "ALL DATA ON $DISK WILL BE ERASED."
+printf 'Type the device name again to confirm: '; read -r C
+[ "$C" = "$DISK" ] || die "not confirmed"
+
+# --- partition + format ---
+umount "${PART}"* 2>/dev/null || true
+sgdisk --zap-all "$DISK" >/dev/null
+sgdisk -n1:0:+1M -t1:EF02 -c1:biosboot -n2:0:+256M -t2:EF00 -c2:esp -n3:0:0 -t3:8300 -c3:langeos "$DISK" >/dev/null
+sleep 1; mdev -s 2>/dev/null || true
+mkfs.vfat -F32 -n LANGEESP "${PART}2" >/dev/null
+mke2fs -q -t ext4 -L langeos "${PART}3"
+ROOTUUID=$(blkid -s UUID -o value "${PART}3" 2>/dev/null || blkid "${PART}3" | sed -n 's/.*[^A-Z]UUID="\([^"]*\)".*/\1/p')
+ESPUUID=$(blkid -s UUID -o value "${PART}2" 2>/dev/null || blkid "${PART}2" | sed -n 's/.*[^A-Z]UUID="\([^"]*\)".*/\1/p')
+PARTUUID=$(sgdisk -i3 "$DISK" | sed -n 's/^Partition unique GUID: //p' | tr 'A-F' 'a-f')
+[ -n "$ROOTUUID" ] && [ -n "$PARTUUID" ] || die "could not read the new partition ids"
+
+# --- copy the system ---
+mkdir -p "$TARGET"; mount "${PART}3" "$TARGET"
+mkdir -p "$TARGET/boot/efi"; mount "${PART}2" "$TARGET/boot/efi"
+say "Copying the system..."
+tar -C / -cf - --exclude=./proc --exclude=./sys --exclude=./dev --exclude=./run --exclude=./tmp \
+    --exclude=./mnt --exclude=./media --exclude=./home --exclude=./boot . | tar -C "$TARGET" -xpf -
+mkdir -p "$TARGET"/proc "$TARGET"/sys "$TARGET"/dev "$TARGET"/run "$TARGET"/mnt "$TARGET"/media "$TARGET"/home
+install -d -m 1777 "$TARGET/tmp"
+# a clean machine: no live accounts, the first-boot setup asks for the administrator again
+rm -f "$TARGET/etc/lange-setup.done"
+for f in passwd shadow group; do
+    case $f in
+        group) awk -F: '$3 < 1000 || $1 == "nogroup"' "/etc/$f" > "$TARGET/etc/$f" ;;
+        *) awk -F: '$3 < 1000 || $1 == "nobody"' "/etc/$f" > "$TARGET/etc/$f" ;;
+    esac
+done
+# shadow has no uid column: keep only names that survived in passwd
+awk -F: 'NR==FNR { keep[$1]=1; next } keep[$1]' "$TARGET/etc/passwd" /etc/shadow > "$TARGET/etc/shadow"
+# group membership lists may still name live users: drop everything after uid>=1000 members
+for u in $(awk -F: '$3 >= 1000 && $1 != "nobody" {print $1}' /etc/passwd); do
+    sed -i "s/\([:,]\)$u\(,\|\$\)/\1\2/g; s/,,/,/g; s/,\$//; s/:,/:/" "$TARGET/etc/group"
+done
+chmod 600 "$TARGET/etc/shadow"
+mkdir -p "$TARGET/boot/grub"
+cp "$KERNEL" "$TARGET/boot/$K"
+cp "$MEDIA"/boot/System.map-* "$MEDIA"/boot/config-* "$TARGET/boot/" 2>/dev/null || true
+
+# --- fstab ---
+cat > "$TARGET/etc/fstab" <<EOF
+# pass 0: the kernel mounts the root read-write, so boot-time fsck must not touch it (ext4 is journaled)
+UUID=$ROOTUUID  /          ext4      defaults,noatime,errors=remount-ro  0 0
+UUID=$ESPUUID   /boot/efi  vfat      umask=0077,noatime                  0 0
+proc            /proc      proc      nosuid,nodev,noexec,hidepid=2       0 0
+sysfs           /sys       sysfs     nosuid,nodev,noexec                 0 0
+devtmpfs        /dev       devtmpfs  nosuid,mode=0755                    0 0
+tmpfs           /dev/shm   tmpfs     nosuid,nodev,noexec,mode=1777       0 0
+tmpfs           /tmp       tmpfs     nosuid,nodev,mode=1777,size=50%     0 0
+EOF
+
+# --- bootloader: kernel finds the root by PARTUUID (no initramfs needed) ---
+cat > "$TARGET/boot/grub/grub.cfg" <<EOF
+serial --unit=0 --speed=115200
+terminal_input serial console
+terminal_output serial console
+set timeout=3
+menuentry "LangeOS" {
+    linux /boot/$K root=PARTUUID=$PARTUUID rw console=tty0 console=ttyS0,115200 init=/bin/busybox init
+}
+EOF
+cat > /tmp/early.cfg <<EOF
+search --no-floppy --fs-uuid --set=root $ROOTUUID
+set prefix=(\$root)/boot/grub
+EOF
+MODS="part_gpt ext2 fat search search_fs_uuid normal linux boot configfile serial terminal gzio"
+# BIOS
+mkdir -p "$TARGET/boot/grub/i386-pc"
+cp "$MEDIA"/boot/grub/i386-pc/*.mod "$MEDIA"/boot/grub/i386-pc/*.lst "$TARGET/boot/grub/i386-pc/"
+grub-mkimage -O i386-pc -d "$MEDIA/boot/grub/i386-pc" -c /tmp/early.cfg -o "$TARGET/boot/grub/i386-pc/core.img" \
+    -p /boot/grub biosdisk $MODS
+cp "$MEDIA/boot/grub/i386-pc/boot.img" "$TARGET/boot/grub/i386-pc/" 2>/dev/null || true
+grub-bios-setup -d "$TARGET/boot/grub/i386-pc" "$DISK" >/dev/null 2>&1 \
+    || say "warning: BIOS boot code was not installed (UEFI boot still works)"
+# UEFI
+if [ -d "$MEDIA/boot/grub/x86_64-efi" ]; then
+    mkdir -p "$TARGET/boot/efi/EFI/BOOT" "$TARGET/boot/grub/x86_64-efi"
+    cp "$MEDIA"/boot/grub/x86_64-efi/*.mod "$MEDIA"/boot/grub/x86_64-efi/*.lst "$TARGET/boot/grub/x86_64-efi/" 2>/dev/null || true
+    grub-mkimage -O x86_64-efi -d "$MEDIA/boot/grub/x86_64-efi" -c /tmp/early.cfg \
+        -o "$TARGET/boot/efi/EFI/BOOT/BOOTX64.EFI" -p /boot/grub efi_gop efi_uga $MODS
+else
+    say "note: this media has no UEFI modules; the disk boots on BIOS only"
+fi
+
+sync
+umount "$TARGET/boot/efi" "$TARGET"
+say ""
+say "Installed. Remove the install media and reboot: the first boot asks for the administrator account."

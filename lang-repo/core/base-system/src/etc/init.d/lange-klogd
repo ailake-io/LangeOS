@@ -1,0 +1,5 @@
+#!/sbin/openrc-run
+description="Kernel log to syslog"
+command=/usr/bin/klogd
+pidfile=/run/klogd.pid
+depend() { need lange-syslog; }

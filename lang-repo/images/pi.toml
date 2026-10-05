@@ -1,0 +1,11 @@
+# Raspberry Pi 3/4/5, Zero 2 W (aarch64) SD image. System policy (base-layout, base-system) is ours;
+# binaries come from the Alpine aarch64 repository (linux-rpi kernel + raspberrypi-bootloader firmware);
+# `lang` is the cross-compiled static binary: lang image build --target pi --lang-bin /tmp/lang-aarch64
+# Deviation: the kernel is Alpine's linux-rpi (Raspberry Pi fork), not our hardened linux-kernel recipe.
+kind = "rpi"
+arch = "aarch64"
+disk_mb = 2048
+max_mb = 400
+packages = ["base-layout", "base-system", "alpine-keys"]
+apk = ["musl", "busybox", "openrc", "apk-tools", "ca-certificates", "doas", "e2fsprogs", "dropbear", "dropbear-openrc", "chrony", "chrony-openrc", "nftables", "iproute2", "tzdata", "linux-rpi", "raspberrypi-bootloader"]
+services = ["boot:hostname", "boot:bootmisc", "boot:seedrng", "default:dropbear", "default:chronyd", "default:lange-firewall"]

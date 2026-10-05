@@ -1,0 +1,119 @@
+[package]
+name = "desktop-session"
+version = "0.1"
+description = "LangeOS Wayland session: login on tty1 starts labwc (seatd, eudev, dbus); pairs with the desktop apk set"
+license = "MIT"
+
+[dependencies]
+run = ["base-layout", "base-system", "openrc"]  # apk side: labwc foot yambar fuzzel swaybg doas ... (see images/*.toml)
+
+[build]
+steps = [
+    "install -d $DESTDIR/etc/profile.d $DESTDIR/usr/bin $DESTDIR/etc/init.d $DESTDIR/etc/runlevels/sysinit $DESTDIR/etc/runlevels/default",
+    # login happens on tty1 (lange-getty); the session starts from the user's shell profile
+    '''cat > $DESTDIR/etc/profile.d/lange-desktop.sh <<'EOS'
+# Start the Wayland session when a regular user logs in on tty1 (never as root).
+if [ -z "$WAYLAND_DISPLAY" ] && [ "$(tty)" = /dev/tty1 ] && [ "$(id -u)" != 0 ] && command -v labwc >/dev/null; then
+    XDG_RUNTIME_DIR=/tmp/xdg-$(id -u)
+    mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
+    if [ -O "$XDG_RUNTIME_DIR" ]; then   # refuse a directory pre-created by someone else
+        export XDG_RUNTIME_DIR XDG_SESSION_TYPE=wayland LIBSEAT_BACKEND=seatd
+        # software (pixman) rendering inside a hypervisor, the GPU renderer (Mesa) on real hardware
+        if [ -z "$WLR_RENDERER" ] && grep -q hypervisor /proc/cpuinfo; then export WLR_RENDERER=pixman; fi
+        exec labwc
+    fi
+fi
+EOS''',
+    # Alpine's udev-init-scripts is an empty package, so the udev services live here;
+    # seatd/dbus services come from the seatd-openrc / dbus-openrc apk packages
+    '''cat > $DESTDIR/etc/init.d/udev <<'EOS'
+#!/sbin/openrc-run
+description="eudev device manager (device nodes get video/input group access)"
+depend() { need sysfs devfs; before dev-mount; }
+start() { ebegin "Starting udevd"; udevd --daemon; eend $?; }
+stop() { ebegin "Stopping udevd"; udevadm control --exit; eend $?; }
+EOS
+cat > $DESTDIR/etc/init.d/udev-trigger <<'EOS'
+#!/sbin/openrc-run
+description="Replay kernel events so udev configures the devices already present"
+depend() { need udev; }
+start() {
+    ebegin "Triggering udev events"
+    udevadm trigger --type=subsystems --action=add
+    udevadm trigger --type=devices --action=add
+    udevadm settle --timeout=10
+    eend 0
+}
+EOS
+chmod +x $DESTDIR/etc/init.d/udev $DESTDIR/etc/init.d/udev-trigger''',
+    "ln -s /etc/init.d/udev $DESTDIR/etc/runlevels/sysinit/udev && ln -s /etc/init.d/udev-trigger $DESTDIR/etc/runlevels/sysinit/udev-trigger",
+    "ln -s /etc/init.d/dbus $DESTDIR/etc/runlevels/default/dbus && ln -s /etc/init.d/seatd $DESTDIR/etc/runlevels/default/seatd",
+
+    # --- labwc (compositor) and panel/launcher defaults, under /etc/xdg so users can override in ~/.config ---
+    "install -d $DESTDIR/etc/xdg/labwc $DESTDIR/etc/xdg/yambar $DESTDIR/etc/doas.d",
+    '''cat > $DESTDIR/etc/xdg/labwc/autostart <<'EOS'
+swaybg -c '#1b1e2b' >/dev/null 2>&1 &
+yambar -c /etc/xdg/yambar/config.yml >/dev/null 2>&1 &
+foot >/dev/null 2>&1 &
+EOS
+cat > $DESTDIR/etc/xdg/labwc/rc.xml <<'EOS'
+<?xml version="1.0"?>
+<labwc_config>
+  <theme>
+    <cornerRadius>6</cornerRadius>
+    <font place="" name="DejaVu Sans" size="10"/>
+  </theme>
+  <keyboard>
+    <default />
+    <keybind key="W-Return"><action name="Execute"><command>foot</command></action></keybind>
+    <keybind key="W-space"><action name="Execute"><command>fuzzel</command></action></keybind>
+    <keybind key="W-q"><action name="Close"/></keybind>
+    <keybind key="Print"><action name="Execute"><command>sh -c 'grim "$HOME/screenshot-$(date +%s).png"'</command></action></keybind>
+  </keyboard>
+</labwc_config>
+EOS
+cat > $DESTDIR/etc/xdg/labwc/menu.xml <<'EOS'
+<?xml version="1.0"?>
+<openbox_menu>
+  <menu id="root-menu" label="">
+    <item label="Terminal"><action name="Execute"><command>foot</command></action></item>
+    <item label="Launcher"><action name="Execute"><command>fuzzel</command></action></item>
+    <separator />
+    <item label="Reboot"><action name="Execute"><command>doas reboot</command></action></item>
+    <item label="Power off"><action name="Execute"><command>doas poweroff</command></action></item>
+    <item label="Exit session"><action name="Exit" /></item>
+  </menu>
+</openbox_menu>
+EOS
+cat > $DESTDIR/etc/xdg/yambar/config.yml <<'EOS'
+bar:
+  height: 26
+  location: top
+  background: 1b1e2bff
+  foreground: e6e6e6ff
+  font: DejaVu Sans:pixelsize=13
+  left:
+    - label:
+        content:
+          string: {text: "  LangeOS  ", foreground: 7aa2f7ff}
+  right:
+    - cpu:
+        poll-interval: 2000
+        content:
+          map:
+            conditions:
+              id < 0:
+                string: {text: "CPU {cpu}%   "}
+    - mem:
+        poll-interval: 2000
+        content:
+          string: {text: "RAM {used:mb} MB   "}
+    - clock:
+        time-format: "%H:%M"
+        date-format: "%a %d %b"
+        content:
+          string: {text: "{date}  {time}  "}
+EOS''',
+    # Wi-Fi: iwd does DHCP and DNS itself (resolvconf from openresolv)
+    "install -d $DESTDIR/etc/iwd && printf '[General]\\nEnableNetworkConfiguration=true\\n\\n[Network]\\nNameResolvingService=resolvconf\\n' > $DESTDIR/etc/iwd/main.conf",
+]

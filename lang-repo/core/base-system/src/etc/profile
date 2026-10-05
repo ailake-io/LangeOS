@@ -1,0 +1,9 @@
+# LangeOS system profile (BusyBox ash)
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+umask 027
+ulimit -c 0
+export EDITOR=vi PAGER=less
+case "$(id -u)" in 0) PS1='\h:\w# ' ;; *) PS1='\u@\h:\w$ ' ;; esac
+export PS1
+for f in /etc/profile.d/*.sh; do [ -r "$f" ] && . "$f"; done
+unset f

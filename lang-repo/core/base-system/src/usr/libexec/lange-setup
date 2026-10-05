@@ -1,0 +1,70 @@
+#!/bin/sh
+# LangeOS first-boot setup: creates the first account, sets hostname/timezone, optional SSH key.
+# Root stays locked; the new user joins wheel (doas) and the hardware groups.
+# Several consoles may start this at once: the first one wins, the others wait for it.
+[ "$(id -u)" = 0 ] || exit 1
+# Every console offers the setup; the first one where Enter is pressed runs it.
+printf '\nLangeOS first-boot setup. Press Enter on this console to begin... '
+while ! read -t 2 -r _junk; do [ -e /etc/lange-setup.done ] && exit 0; done
+LOCK=/run/lange-setup.lock
+if ! mkdir "$LOCK" 2>/dev/null; then
+    echo "Setup is already running on another console..."
+    while [ ! -e /etc/lange-setup.done ]; do sleep 2; done
+    exit 0
+fi
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+say() { printf '%s\n' "$*"; }
+ask() { printf '%s' "$1"; read -r ANS; }
+askpw() { printf '%s' "$1"; stty -echo 2>/dev/null; read -r ANS; stty echo 2>/dev/null; echo; }
+
+say ""
+say "=== LangeOS first-boot setup ==="
+say "No default password exists. Create the administrator account."
+say ""
+
+while :; do
+    ask "Username: "; U=$ANS
+    case "$U" in
+        ''|root|*[!a-z0-9_-]*|[0-9-]*) say "Use lowercase letters, digits, - and _ (not starting with a digit), not 'root'."; continue ;;
+    esac
+    grep -q "^$U:" /etc/passwd && { say "User exists."; continue; }
+    break
+done
+
+while :; do
+    askpw "Password (min 8 chars): "; P1=$ANS
+    askpw "Repeat password: "; P2=$ANS
+    [ "$P1" = "$P2" ] || { say "Passwords differ."; continue; }
+    [ "${#P1}" -ge 8 ] || { say "Too short."; continue; }
+    break
+done
+
+ask "Hostname [$(hostname)]: "
+H=${ANS:-$(hostname)}
+case "$H" in *[!a-zA-Z0-9-]*|'') say "Invalid hostname, keeping $(hostname)."; H=$(hostname) ;; esac
+
+TZ_NAME=
+if [ -d /usr/share/zoneinfo ]; then
+    ask "Timezone, e.g. America/Sao_Paulo [UTC]: "
+    TZ_NAME=${ANS:-UTC}
+    [ -f "/usr/share/zoneinfo/$TZ_NAME" ] || { say "Unknown timezone, using UTC."; TZ_NAME=UTC; }
+fi
+
+ask "SSH public key (optional, paste one line): "; KEY=$ANS
+
+adduser -D -h "/home/$U" -s /bin/sh "$U" || { say "adduser failed"; exit 1; }
+printf '%s:%s\n' "$U" "$(printf '%s' "$P1" | mkpasswd -m sha512 -P 0)" | chpasswd -e
+for g in wheel audio video input seat; do addgroup "$U" "$g" 2>/dev/null; done
+chmod 700 "/home/$U"
+printf '%s\n' "$H" > /etc/hostname; hostname "$H"
+[ -n "$TZ_NAME" ] && ln -sf "/usr/share/zoneinfo/$TZ_NAME" /etc/localtime
+if [ -n "$KEY" ]; then
+    mkdir -p "/home/$U/.ssh"; printf '%s\n' "$KEY" > "/home/$U/.ssh/authorized_keys"
+    chmod 700 "/home/$U/.ssh"; chmod 600 "/home/$U/.ssh/authorized_keys"
+    chown -R "$U:$U" "/home/$U/.ssh"
+fi
+touch /etc/lange-setup.done
+say ""
+say "Done. Log in as '$U'. Administrative commands: doas <cmd>."
+sleep 2

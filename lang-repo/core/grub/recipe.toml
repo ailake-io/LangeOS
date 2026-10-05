@@ -1,0 +1,32 @@
+[package]
+name = "grub"
+version = "2.14"
+description = "GNU GRUB 2 bootloader, i386-pc (BIOS) and x86_64-efi (UEFI) targets; tools built static against rootfs musl"
+license = "GPL-3.0-or-later"
+
+[source]
+url = "https://ftp.gnu.org/gnu/grub/grub-2.14.tar.gz"
+sha256 = "d0415fbb3e739237064e173743a6e5f60c33a81ec02a069cc9152d80efff4967"
+
+[dependencies]
+build = ["musl", "bsd-compat-headers"]
+
+[build]
+steps = [
+    "sed \"s|/usr|$LANG_ROOT/usr|g\" $LANG_ROOT/usr/lib/musl-gcc.specs > musl-host.specs",
+    "printf '#!/bin/sh\\nexec gcc -specs %s/musl-host.specs -static \"$@\"\\n' \"$PWD\" > cc-musl && chmod +x cc-musl",
+    # grub utilities are built for the build host with the musl wrapper (so
+    # they run both here and inside the rootfs); the i386-pc firmware modules
+    # are freestanding 32-bit code built with the plain host gcc. bison/flex/
+    # python3 on the host are build-time tools (documented deviation).
+    # No liblzma on the host side of the specs include path, so xzio/lzma is
+    # auto-disabled; core.img compression falls back to the bundled minilzo.
+    "CC=\"$PWD/cc-musl\" TARGET_CC=gcc ./configure --target=i386 --with-platform=pc --prefix=/usr --disable-werror --disable-nls",
+    "make -j${JOBS:-4}",
+    "make DESTDIR=$DESTDIR install",
+    # second platform: x86_64-efi (freestanding modules built with the host gcc, utilities again with
+    # the musl wrapper; the unprefixed tools just overwrite the identical ones installed above)
+    "make distclean >/dev/null 2>&1; CC=\"$PWD/cc-musl\" TARGET_CC=gcc ./configure --target=x86_64 --with-platform=efi --prefix=/usr --disable-werror --disable-nls",
+    "make -j${JOBS:-4}",
+    "make DESTDIR=$DESTDIR install",
+]

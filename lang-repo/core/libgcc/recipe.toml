@@ -1,0 +1,18 @@
+[package]
+name = "libgcc"
+version = "14.2.0"
+description = "libgcc_s.so.1 (unwinder runtime) from the official Alpine libgcc .apk; our gcc is built --disable-shared"
+license = "GPL-3.0-or-later WITH GCC-exception-3.1"
+apk_provides = ["so:libgcc_s.so.1"]
+
+[source]
+url = "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/libgcc-14.2.0-r6.apk"
+sha256 = "04f3467bc967e705221a843fe4d3de5850db826e571686e0c0ed453d38cb5c59"
+
+[build]
+steps = [
+    "mkdir x && tar -xzif $LANG_SOURCE -C x 2>/dev/null; true",
+    "install -d $DESTDIR/usr/lib",
+    "cp -a x/usr/lib/libgcc_s.so* $DESTDIR/usr/lib/",
+    "ln -sf libgcc_s.so.1 $DESTDIR/usr/lib/libgcc_s.so",
+]

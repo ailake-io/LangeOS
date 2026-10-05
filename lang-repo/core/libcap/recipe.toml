@@ -1,0 +1,22 @@
+[package]
+name = "libcap"
+version = "2.78"
+description = "Linux capabilities library, static build against the rootfs musl"
+license = "BSD-3-Clause OR GPL-2.0-only"
+
+[source]
+url = "https://www.kernel.org/pub/linux/libs/security/linux-privs/libcap2/libcap-2.78.tar.xz"
+sha256 = "0d621e562fd932ccf67b9660fb018e468a683d7b827541df27813228c996bb11"
+
+[dependencies]
+build = ["musl", "linux-headers"]
+run = ["musl"]
+
+[build]
+steps = [
+    "sed \"s|/usr|$LANG_ROOT/usr|g\" $LANG_ROOT/usr/lib/musl-gcc.specs > musl-host.specs",
+    # static for the tools, but never for the shared libcap/libpsx: a -static link of a .so embeds a second libc and crashes its users (start-stop-daemon)
+    "printf '#!/bin/sh\\nfor a in \"$@\"; do case \"$a\" in -shared|*.so|*.so.*) exec gcc -specs %s/musl-host.specs \"$@\";; esac; done\\nexec gcc -specs %s/musl-host.specs -static \"$@\"\\n' \"$PWD\" \"$PWD\" > cc-musl && chmod +x cc-musl",
+    "make -j${JOBS:-4} CC=\"$PWD/cc-musl\" GOLANG=no PAM_CAP=no prefix=/usr lib=lib",
+    "make install DESTDIR=$DESTDIR CC=\"$PWD/cc-musl\" GOLANG=no PAM_CAP=no RAISE_SETFCAP=no prefix=/usr lib=lib",
+]

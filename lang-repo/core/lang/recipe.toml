@@ -1,0 +1,27 @@
+[package]
+name = "lang"
+version = "0.1.0"
+description = "LangeOS source-based package manager (self-hosted, static musl binary)"
+license = "MIT"
+
+[source]
+url = "lang-0.1.0.tar.gz"
+sha256 = "642a924cbbeefbfd5da1beff40ad325647ff2163f49314a9070a2ff2866ad0b6"
+
+[dependencies]
+build = ["musl", "gcc", "binutils"]
+
+[build]
+# fetches at build time (prereq tarballs / crates / libelf .deb): explicit opt-out of the sandbox network cut-off
+network = true
+steps = [
+    # Built with the HOST cargo (documented build-time tool, same class as
+    # host gcc/meson) for x86_64-unknown-linux-musl: statically linked via
+    # rust's self-contained musl. C dependencies (ring/bzip2/zstd) are
+    # compiled with the rootfs toolchain through this wrapper.
+    # NOTE: the source is a snapshot tarball of ../lang; re-roll it (and the
+    # sha256) when the lang source changes.
+    "printf '#!/bin/sh\\nexec %s/usr/bin/x86_64-linux-musl-gcc --sysroot=%s \"$@\"\\n' \"$LANG_ROOT\" \"$LANG_ROOT\" > cc-musl-sysroot && chmod +x cc-musl-sysroot",
+    "PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_HOME=$PWD/.cargo-home CC_x86_64_unknown_linux_musl=$PWD/cc-musl-sysroot AR_x86_64_unknown_linux_musl=$LANG_ROOT/usr/bin/x86_64-linux-musl-ar cargo build --release --target x86_64-unknown-linux-musl",
+    "install -D target/x86_64-unknown-linux-musl/release/lang $DESTDIR/usr/bin/lang",
+]

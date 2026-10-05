@@ -1,0 +1,81 @@
+//! Build isolation via Linux namespaces (spec §3.7): build steps run under
+//! `unshare --user --map-root-user --mount --pid --fork`, giving each step a
+//! private mount and pid namespace with the caller mapped to root inside an
+//! unprivileged user namespace. The host filesystem is remounted read-only
+//! except the build dir and /tmp, and steps run in an empty network namespace
+//! (sources are fetched before any step runs); a recipe may opt out of the
+//! network with `[build] network = true`.
+//!
+//! If user namespaces are unavailable (e.g. hosts with
+//! kernel.apparmor_restrict_unprivileged_userns=1, or kernels with
+//! unprivileged userns disabled), the sandbox degrades to running steps
+//! directly with a stderr warning. LANG_NO_SANDBOX=1 forces the fallback.
+//! Root is never required.
+
+use std::process::Command;
+use std::sync::OnceLock;
+
+const UNSHARE_ARGS: [&str; 5] = ["--user", "--map-root-user", "--mount", "--pid", "--fork"];
+
+fn available() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        if std::env::var_os("LANG_NO_SANDBOX").is_some() {
+            eprintln!("warning: LANG_NO_SANDBOX is set; build sandbox disabled");
+            return false;
+        }
+        let ok = Command::new("unshare")
+            .args(UNSHARE_ARGS)
+            .arg("true")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            eprintln!(
+                "warning: user namespaces unavailable on this host; \
+                 running build steps WITHOUT sandbox isolation"
+            );
+        }
+        ok
+    })
+}
+
+/// Runs inside the new mount namespace: every host mount becomes read-only except
+/// the build dir ($2), /tmp and /var/tmp, so a step can only write its own tree
+/// (the target rootfs $1 is read-only too, even when it lives under /tmp)
+/// (DESTDIR lives inside the build dir). /proc, /sys, /dev stay as they are.
+const JAIL: &str = r#"
+set -e
+root=$1; rw=$2; step=$3
+mount --make-rprivate /
+# order matters: a later bind of /tmp would hide binds made under it. /tmp first, then the
+# target rootfs (made read-only by the loop below), then the build dir on top (stays writable)
+for d in /tmp /var/tmp "$root" "$rw"; do [ -d "$d" ] && mount --bind "$d" "$d"; done
+while read -r _ _ _ _ mp _; do
+    case "$mp" in "$rw"|/tmp|/var/tmp|/proc*|/sys*|/dev*) continue;; esac
+    mount -o remount,bind,ro "$mp" 2>/dev/null || true
+done < /proc/self/mountinfo
+cd "$PWD"  # re-resolve cwd in the new mount tree (inherited cwd still points at the old, now read-only mount)
+exec sh -c "$step"
+"#;
+
+/// The command used to run a build step: wrapped in `unshare` when sandboxing
+/// is available (read-only host, writable `rw` build dir, no network unless the
+/// recipe sets `network = true`), a plain `sh -c` otherwise.
+pub fn command(step: &str, root: &std::path::Path, rw: &std::path::Path, network: bool) -> Command {
+    if available() {
+        let mut cmd = Command::new("unshare");
+        cmd.args(UNSHARE_ARGS);
+        if !network {
+            cmd.arg("--net");
+        }
+        cmd.args(["sh", "-c", JAIL, "sh"]).arg(root).arg(rw).arg(step);
+        cmd
+    } else {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c").arg(step);
+        cmd
+    }
+}

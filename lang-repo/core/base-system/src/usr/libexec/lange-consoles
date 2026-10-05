@@ -1,0 +1,13 @@
+#!/bin/sh
+# Start a getty on every serial console the kernel actually registered (see /proc/consoles).
+# Listing devices in inittab that do not exist makes busybox init respawn them in a tight loop.
+changed=0
+for t in $(awk '{print $1}' /proc/consoles); do
+    case "$t" in ttyS[0-9]*|ttyAMA[0-9]*|ttyUSB[0-9]*|ttyGS[0-9]*) ;; *) continue ;; esac
+    [ -c "/dev/$t" ] || continue   # listed as a console but without a device node (e.g. a UART owned by Bluetooth)
+    grep -q "^$t:" /etc/inittab && continue
+    printf '%s::respawn:/usr/libexec/lange-getty -L %s 115200 vt100\n' "$t" "$t" >> /etc/inittab
+    changed=1
+done
+[ "$changed" = 1 ] && kill -HUP 1
+exit 0

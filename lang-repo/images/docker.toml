@@ -1,0 +1,3 @@
+# rootfs mínimo com lang + apk (importável com `docker import`)
+packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "alpine-keys", "zlib", "lang"]
+max_mb = 50

@@ -1,0 +1,2 @@
+packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "alpine-keys", "zlib", "lang", "libcap", "openrc"]
+max_mb = 200

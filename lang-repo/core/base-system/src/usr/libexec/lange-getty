@@ -1,0 +1,10 @@
+#!/bin/sh
+# getty wrapper (inittab). A console that does not exist on this machine (no serial port, headless
+# box) would respawn in a tight loop: park the line instead. Until the first-boot setup has run,
+# each console starts the wizard.
+for a in "$@"; do case "$a" in tty*) T=$a ;; esac; done
+[ -c "/dev/$T" ] || exec sleep 3600
+if [ ! -e /etc/lange-setup.done ]; then
+    exec getty -n -l /usr/libexec/lange-setup "$@"
+fi
+exec getty "$@"

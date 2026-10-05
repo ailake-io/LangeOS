@@ -1,0 +1,17 @@
+[package]
+name = "musl"
+version = "1.2.6"
+description = "The musl C standard library"
+apk_provides = ["so:libc.musl-x86_64.so.1"]
+license = "MIT"
+
+[source]
+url = "https://musl.libc.org/releases/musl-1.2.6.tar.gz"
+sha256 = "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a"
+
+[build]
+steps = [
+    "./configure --prefix=/usr",
+    "make -j${JOBS:-4}",
+    "make DESTDIR=$DESTDIR install",
+]

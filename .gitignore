@@ -1,0 +1,11 @@
+# build artifacts and stray downloads
+/lang/target/
+*.deb
+/libcap-*.tar.xz
+*.img
+*.qcow2
+*.iso
+*.raw
+*.log
+# local-only
+/.claude/

@@ -1,0 +1,24 @@
+[package]
+name = "make"
+version = "4.4.1"
+description = "GNU make, built static against the rootfs musl"
+license = "GPL-3.0-or-later"
+
+[source]
+url = "https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz"
+sha256 = "dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3"
+
+[dependencies]
+build = ["musl"]
+run = ["musl"]
+
+[build]
+steps = [
+    "sed \"s|/usr|$LANG_ROOT/usr|g\" $LANG_ROOT/usr/lib/musl-gcc.specs > musl-host.specs",
+    "mkdir build && cd build && CC=\"gcc -specs $PWD/../musl-host.specs\" LDFLAGS=-static ../configure --prefix=/usr",
+    "make -C build -j${JOBS:-4}",
+    "make -C build DESTDIR=$DESTDIR install",
+    # texinfo's dir index is a generated file; packages must not ship it
+    # (every info-using package would collide on it).
+    "rm -f $DESTDIR/usr/share/info/dir",
+]

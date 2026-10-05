@@ -1,0 +1,40 @@
+[package]
+name = "gcc"
+version = "15.3.0"
+description = "GCC C compiler targeting x86_64-linux-musl (cross layout, musl-cross-make style)"
+license = "GPL-3.0-or-later WITH GCC-exception-3.1"
+
+[source]
+url = "https://ftp.gnu.org/gnu/gcc/gcc-15.3.0/gcc-15.3.0.tar.xz"
+sha256 = "fa59c1beef8995f27c4d71c1df227587189315d3e6faff1bb4306e61b0c530eb"
+
+[dependencies]
+build = ["musl", "binutils", "linux-headers", "m4"]
+run = ["musl", "binutils"]
+
+[build]
+# fetches at build time (prereq tarballs / crates / libelf .deb): explicit opt-out of the sandbox network cut-off
+network = true
+steps = [
+    # gcc is written in C++ and needs host-side gmp/mpfr/mpc; the host lacks
+    # their dev files, so build them from source here (like musl-cross-make's
+    # in-tree prerequisites). lang does not support multi-source recipes yet,
+    # so these are fetched and hash-verified in the step.
+    "printf '%s  %s\\n' a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898 gmp-6.3.0.tar.xz b67ba0383ef7e8a8563734e2e889ef5ec3c3b898a01d00fa0a6869ad81c6ce01 mpfr-4.2.2.tar.xz ab642492f5cf882b74aa0cb730cd410a81edcdbec895183ce930e706c1c759b8 mpc-1.3.1.tar.gz > prereq.sha256 && curl -fsSLO https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz && curl -fsSLO https://ftp.gnu.org/gnu/mpfr/mpfr-4.2.2.tar.xz && curl -fsSLO https://ftp.gnu.org/gnu/mpc/mpc-1.3.1.tar.gz && sha256sum -c prereq.sha256",
+    # DESTDIR= is cleared on the prereq installs: lang exports DESTDIR for the
+    # package staging dir, but these libs are build-time inputs, not payload.
+    "tar xf gmp-6.3.0.tar.xz && mkdir build-gmp && cd build-gmp && PATH=\"$LANG_ROOT/usr/bin:$PATH\" ../gmp-6.3.0/configure --prefix=$PWD/../prereq --enable-static --disable-shared && PATH=\"$LANG_ROOT/usr/bin:$PATH\" make -j${JOBS:-4} && DESTDIR= make install",
+    "tar xf mpfr-4.2.2.tar.xz && mkdir build-mpfr && cd build-mpfr && ../mpfr-4.2.2/configure --prefix=$PWD/../prereq --with-gmp=$PWD/../prereq --enable-static --disable-shared && make -j${JOBS:-4} && DESTDIR= make install",
+    "tar xf mpc-1.3.1.tar.gz && mkdir build-mpc && cd build-mpc && ../mpc-1.3.1/configure --prefix=$PWD/../prereq --with-gmp=$PWD/../prereq --with-mpfr=$PWD/../prereq --enable-static --disable-shared && make -j${JOBS:-4} && DESTDIR= make install",
+    # Cross compiler: runs as a fully static binary (no runtime libc dep, so it
+    # works inside the rootfs chroot), targets x86_64-linux-musl. Target headers
+    # and libs come from the rootfs via --with-build-sysroot; runtime sysroot is
+    # / so it resolves /usr/include, /usr/lib correctly inside the chroot.
+    # Target binutils must be on PATH for the target libgcc build.
+    # --disable-bootstrap: cross builds don't bootstrap anyway; explicit for clarity.
+    "mkdir build-gcc && cd build-gcc && PATH=\"$LANG_ROOT/usr/bin:$PATH\" LDFLAGS=-static ../configure --prefix=/usr --target=x86_64-linux-musl --with-sysroot=/ --with-build-sysroot=$LANG_ROOT --with-gmp=$PWD/../prereq --with-mpfr=$PWD/../prereq --with-mpc=$PWD/../prereq --enable-languages=c --disable-multilib --disable-nls --disable-shared --disable-bootstrap --disable-libsanitizer --disable-libquadmath --disable-libgomp --disable-plugin --disable-lto --enable-checking=release",
+    "PATH=\"$LANG_ROOT/usr/bin:$PATH\" make -C build-gcc -j${JOBS:-4}",
+    "PATH=\"$LANG_ROOT/usr/bin:$PATH\" make -C build-gcc DESTDIR=$DESTDIR install",
+    # Cross gcc installs only target-prefixed names; provide the conventional ones.
+    "ln -sf x86_64-linux-musl-gcc $DESTDIR/usr/bin/gcc && ln -sf x86_64-linux-musl-gcc $DESTDIR/usr/bin/cc",
+]

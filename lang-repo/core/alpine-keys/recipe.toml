@@ -1,0 +1,18 @@
+[package]
+name = "alpine-keys"
+version = "2.5"
+description = "Alpine Linux package signing keys for apk (extracted from the official alpine-keys .apk)"
+license = "MIT"
+
+[source]
+url = "https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/alpine-keys-2.5-r0.apk"
+sha256 = "1069fa68769607690e46b0d689f1ad9b5e346be2752ece313685b4f29ec70e25"
+
+[build]
+steps = [
+    # an .apk is concatenated gzip tars (signature, control, data): -i reads them all
+    "mkdir x && tar -xzif $LANG_SOURCE -C x 2>/dev/null; true",
+    "install -d $DESTDIR/etc/apk/keys $DESTDIR/usr/share/apk/keys",
+    "cp x/etc/apk/keys/* $DESTDIR/etc/apk/keys/",
+    "cp -r x/usr/share/apk/keys/* $DESTDIR/usr/share/apk/keys/ 2>/dev/null; true",
+]

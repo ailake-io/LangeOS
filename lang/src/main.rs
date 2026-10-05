@@ -1,0 +1,558 @@
+mod apkdb;
+mod builder;
+mod config;
+mod db;
+mod features;
+mod fetch;
+mod image;
+mod index;
+mod recipe;
+mod resolver;
+mod sandbox;
+
+use anyhow::{bail, Context, Result};
+use clap::{Parser, Subcommand};
+use std::path::{Path, PathBuf};
+
+#[derive(Parser)]
+#[command(name = "lang", version, about = "LangeOS source-based package manager")]
+struct Cli {
+    /// Root directory prefixed to every path (DESTDIR-style). Never use "/"
+    /// outside a dedicated test environment in this development phase.
+    #[arg(long, global = true, default_value = "/")]
+    root: PathBuf,
+
+    /// Recipe repository directory (tree of <name>/recipe.toml).
+    #[arg(long, global = true)]
+    repo: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Resolve dependencies, fetch, verify, build and install a package
+    Install {
+        name: String,
+        /// Extra features to enable (target package only)
+        #[arg(long)]
+        features: Vec<String>,
+        /// Features to disable
+        #[arg(long = "no-features")]
+        no_features: Vec<String>,
+    },
+    /// Remove a package and its tracked files
+    Remove {
+        name: String,
+        /// Skip the reverse-dependency check
+        #[arg(long)]
+        force: bool,
+    },
+    /// Search packages in the recipe repository
+    Search { term: String },
+    /// Show recipe metadata and installation status
+    Info { name: String },
+    /// List installed packages
+    List,
+    /// Update the recipe repository (stub: local repos only for now) and verify its signed INDEX
+    Sync,
+    /// Build deployment images from installed packages (docker, wsl, qcow2)
+    Image {
+        #[command(subcommand)]
+        action: ImageCmd,
+    },
+    /// Print the INDEX of the recipe repository (sign it with minisign -> INDEX.minisig)
+    Index,
+    /// Re-verify SHA-256 hashes of installed files
+    Verify { name: Option<String> },
+}
+
+#[derive(Subcommand)]
+enum ImageCmd {
+    /// Build one target from <images>/<target>.toml
+    Build {
+        #[arg(long)]
+        target: String,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Directory with <target>.toml manifests (default: <repo>/../images)
+        #[arg(long)]
+        images: Option<PathBuf>,
+        /// Create this administrator (wheel/doas) so the first-boot wizard is skipped
+        #[arg(long)]
+        user: Option<String>,
+        /// crypt(3) hash for --user, e.g. `mkpasswd -m sha512`
+        #[arg(long)]
+        password_hash: Option<String>,
+        /// SSH public key for --user (or root when there is no user); dropbear then refuses passwords
+        #[arg(long)]
+        ssh_key: Option<PathBuf>,
+        #[arg(long)]
+        hostname: Option<String>,
+        /// lang binary for the target architecture (aarch64 images)
+        #[arg(long)]
+        lang_bin: Option<PathBuf>,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    let root = &cli.root;
+    let repo = cli
+        .repo
+        .clone()
+        .unwrap_or_else(|| root.join("etc/lang/repos/core"));
+
+    match cli.command {
+        Commands::Install {
+            name,
+            features,
+            no_features,
+        } => cmd_install(root, &repo, &name, &features, &no_features),
+        Commands::Remove { name, force } => cmd_remove(root, &name, force),
+        Commands::Search { term } => cmd_search(&repo, &term),
+        Commands::Info { name } => cmd_info(root, &repo, &name),
+        Commands::List => cmd_list(root),
+        Commands::Sync => {
+            if index::verify(root, &repo)? {
+                println!("sync: INDEX signature OK");
+            }
+            cmd_sync(&repo)
+        }
+        Commands::Image { action: ImageCmd::Build { target, out, images, user, password_hash, ssh_key, hostname, lang_bin } } => {
+            let images = images.unwrap_or_else(|| repo.join("../images"));
+            let prov = image::Provision { user: user.as_deref(), password_hash: password_hash.as_deref(), ssh_key: ssh_key.as_deref(), hostname: hostname.as_deref() };
+            image::build(root, &images, &target, out, &prov, lang_bin.as_deref())
+        }
+        Commands::Index => {
+            print!("{}", index::generate(&repo)?);
+            Ok(())
+        }
+        Commands::Verify { name } => cmd_verify(root, name.as_deref()),
+    }
+}
+
+fn cmd_install(
+    root: &Path,
+    repo: &Path,
+    name: &str,
+    enable: &[String],
+    disable: &[String],
+) -> Result<()> {
+    index::verify(root, repo)?;
+    let cfg = config::Config::load(root)?;
+    let (target_enable, target_disable) = cfg.package_features(name, enable, disable);
+    let plan = resolver::resolve(repo, name, &target_enable, &target_disable)?;
+
+    let target = plan
+        .iter()
+        .find(|n| n.recipe.package.name == name)
+        .expect("resolver always includes the target");
+    for f in enable.iter().chain(disable.iter()) {
+        if !target.recipe.features.flags.contains_key(f) {
+            bail!("unknown feature '{}' for package '{}'", f, name);
+        }
+    }
+
+    let build_env = cfg.build_env();
+    let total = plan.len();
+    for (i, node) in plan.iter().enumerate() {
+        let pkg = &node.recipe.package;
+        let is_target = pkg.name == name;
+        if db::get(root, &pkg.name)?.is_some() {
+            println!("[{}/{}] {}-{} already installed, skipping", i + 1, total, pkg.name, pkg.version);
+            continue;
+        }
+        if apkdb::load(root)?.names.contains(&pkg.name) {
+            bail!("{} is managed by apk; run `apk del {}` before `lang install`", pkg.name, pkg.name);
+        }
+        println!("[{}/{}] installing {}-{}", i + 1, total, pkg.name, pkg.version);
+
+        let (en, dis) = if is_target {
+            (target_enable.clone(), target_disable.clone())
+        } else {
+            cfg.package_features(&pkg.name, &[], &[])
+        };
+        let resolved = features::resolve(&node.recipe, &en, &dis)?;
+
+        let recipe_dir = node.path.parent().unwrap();
+        let staging = builder::build(root, &node.recipe, recipe_dir, &resolved.flags, &build_env)?;
+        let files = install_staging(root, &staging)?;
+
+        let mut owners: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        for meta in db::list(root)? {
+            if meta.name == pkg.name {
+                continue;
+            }
+            if let Some(installed) = db::get(root, &meta.name)? {
+                for f in installed.files {
+                    if !matches!(f.kind, db::FileKind::Dir) {
+                        owners.insert(f.path, meta.name.clone());
+                    }
+                }
+            }
+        }
+        for f in &files {
+            if matches!(f.kind, db::FileKind::Dir) {
+                continue;
+            }
+            if let Some(owner) = owners.get(&f.path) {
+                println!(
+                    "  warning: {} also owned by {}, overwriting",
+                    f.path, owner
+                );
+            }
+        }
+
+        let meta = db::Meta {
+            name: pkg.name.clone(),
+            version: pkg.version.clone(),
+            installed_at: db::now_unix(),
+            features: resolved.enabled,
+            dependencies: node.deps.clone(),
+            reason: if is_target {
+                db::REASON_EXPLICIT.to_string()
+            } else {
+                db::REASON_DEPENDENCY.to_string()
+            },
+        };
+        db::record_install(root, &node.path, &meta, &files)?;
+        apkdb::register(root, &pkg.name, &pkg.version, &pkg.apk_provides)?;
+        println!("  installed {} file(s)", files.len());
+    }
+    Ok(())
+}
+
+/// Copy everything from the staging dir into <root> and build the manifest.
+/// Three passes — dirs, then files, then symlinks — because the root may
+/// contain symlinks to directories (merged-usr `lib -> usr/lib`): a staging
+/// dir must merge through it, and symlink parents must exist first.
+fn install_staging(root: &Path, staging: &Path) -> Result<Vec<db::FileEntry>> {
+    let mut items = Vec::new();
+    collect_staging(staging, staging, &mut items)?;
+
+    // Refuse before touching the rootfs if apk already owns any of these files.
+    let apk = apkdb::load(root)?;
+    for (rel, item) in &items {
+        if matches!(item, StageItem::File | StageItem::Symlink(_)) {
+            if let Some(owner) = apk.files.get(&format!("/{}", rel.to_string_lossy())) {
+                bail!("/{} is owned by apk package {}; `apk del {}` first", rel.to_string_lossy(), owner, owner);
+            }
+        }
+    }
+
+    let mut files = Vec::new();
+    // Pass 1: directories (with permissions, e.g. /tmp 1777). Skip if the
+    // destination already exists (including as a symlink into the rootfs).
+    for (rel, item) in &items {
+        if let StageItem::Dir(perms) = item {
+            let dest = root.join(rel);
+            if dest.symlink_metadata().is_err() {
+                std::fs::create_dir_all(&dest)
+                    .with_context(|| format!("create_dir_all {}", dest.display()))?;
+            }
+            if dest.is_dir() {
+                std::fs::set_permissions(&dest, perms.clone())?;
+            }
+            files.push(db::FileEntry {
+                path: format!("/{}", rel.to_string_lossy()),
+                kind: db::FileKind::Dir,
+            });
+        }
+    }
+    // Pass 2: regular files.
+    for (rel, item) in &items {
+        if matches!(item, StageItem::File) {
+            let src = staging.join(rel);
+            let dest = root.join(rel);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("create_dir_all {}", parent.display()))?;
+            }
+            // fs::copy follows a destination symlink: a package must never
+            // write through one into another package's file.
+            if dest
+                .symlink_metadata()
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false)
+            {
+                std::fs::remove_file(&dest)
+                    .with_context(|| format!("replacing symlink {}", dest.display()))?;
+            }
+            std::fs::copy(&src, &dest)
+                .with_context(|| format!("copy {} -> {}", src.display(), dest.display()))?;
+            // fs::copy sets the mode before writing and a write clears setuid/setgid: reapply it
+            std::fs::set_permissions(&dest, std::fs::metadata(&src)?.permissions())?;
+            files.push(db::FileEntry {
+                path: format!("/{}", rel.to_string_lossy()),
+                kind: db::FileKind::File {
+                    sha256: fetch::sha256_file(&dest)?,
+                },
+            });
+        }
+    }
+    // Pass 3: symlinks.
+    for (rel, item) in &items {
+        if let StageItem::Symlink(target) = item {
+            let dest = root.join(rel);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("create_dir_all {}", parent.display()))?;
+            }
+            let _ = std::fs::remove_file(&dest);
+            std::os::unix::fs::symlink(target, &dest)
+                .with_context(|| format!("symlink {} -> {}", dest.display(), target.display()))?;
+            files.push(db::FileEntry {
+                path: format!("/{}", rel.to_string_lossy()),
+                kind: db::FileKind::Symlink {
+                    target: target.to_string_lossy().into_owned(),
+                },
+            });
+        }
+    }
+    Ok(files)
+}
+
+enum StageItem {
+    Dir(std::fs::Permissions),
+    File,
+    Symlink(PathBuf),
+}
+
+fn collect_staging(dir: &Path, staging: &Path, items: &mut Vec<(PathBuf, StageItem)>) -> Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let meta = std::fs::symlink_metadata(&path)?;
+        let rel = path.strip_prefix(staging)?.to_path_buf();
+        if meta.file_type().is_symlink() {
+            items.push((rel, StageItem::Symlink(std::fs::read_link(&path)?)));
+        } else if meta.is_dir() {
+            items.push((rel.clone(), StageItem::Dir(meta.permissions())));
+            collect_staging(&path, staging, items)?;
+        } else if meta.is_file() {
+            items.push((rel, StageItem::File));
+        }
+    }
+    Ok(())
+}
+
+fn cmd_remove(root: &Path, name: &str, force: bool) -> Result<()> {
+    let Some(pkg) = db::get(root, name)? else {
+        bail!("package '{}' is not installed", name);
+    };
+
+    if !force {
+        let mut blockers = Vec::new();
+        for meta in db::list(root)? {
+            if meta.name != name && meta.dependencies.iter().any(|d| d == name) {
+                blockers.push(meta.name);
+            }
+        }
+        if !blockers.is_empty() {
+            bail!(
+                "refusing to remove '{}': required by {}",
+                name,
+                blockers.join(", ")
+            );
+        }
+    }
+
+    // Files and symlinks first, then directories deepest-first (remove_dir
+    // only removes empty dirs; leftovers owned by other packages are kept).
+    let mut dirs: Vec<&str> = Vec::new();
+    for file in &pkg.files {
+        let path = root.join(file.path.trim_start_matches('/'));
+        match file.kind {
+            db::FileKind::Dir => {
+                dirs.push(&file.path);
+                continue;
+            }
+            _ => {
+                if path.symlink_metadata().is_ok() {
+                    std::fs::remove_file(&path)?;
+                }
+            }
+        }
+    }
+    dirs.sort_by_key(|p| std::cmp::Reverse(p.matches('/').count()));
+    for d in dirs {
+        let _ = std::fs::remove_dir(root.join(d.trim_start_matches('/')));
+    }
+    db::remove_entry(root, name)?;
+    apkdb::unregister(root, name)?;
+    println!("removed {}", name);
+    Ok(())
+}
+
+fn cmd_search(repo: &Path, term: &str) -> Result<()> {
+    let term = term.to_lowercase();
+    let mut found = 0;
+    if repo.is_dir() {
+        for entry in std::fs::read_dir(repo)? {
+            let dir = entry?.path();
+            let recipe_path = dir.join("recipe.toml");
+            if !recipe_path.exists() {
+                continue;
+            }
+            let recipe = recipe::Recipe::load(&recipe_path)?;
+            let pkg = &recipe.package;
+            if pkg.name.to_lowercase().contains(&term)
+                || pkg.description.to_lowercase().contains(&term)
+            {
+                println!("{}-{}: {}", pkg.name, pkg.version, pkg.description);
+                found += 1;
+            }
+        }
+    }
+    if found == 0 {
+        println!("no packages matching '{}'", term);
+    }
+    Ok(())
+}
+
+fn cmd_info(root: &Path, repo: &Path, name: &str) -> Result<()> {
+    let recipe_path = repo.join(name).join("recipe.toml");
+    if recipe_path.exists() {
+        let recipe = recipe::Recipe::load(&recipe_path)?;
+        let pkg = &recipe.package;
+        println!("name:        {}", pkg.name);
+        println!("version:     {}", pkg.version);
+        println!("description: {}", pkg.description);
+        println!("license:     {}", pkg.license);
+        if !recipe.features.flags.is_empty() {
+            let names: Vec<_> = recipe
+                .features
+                .flags
+                .keys()
+                .map(|f| {
+                    if recipe.features.default.contains(f) {
+                        format!("{} (default)", f)
+                    } else {
+                        f.clone()
+                    }
+                })
+                .collect();
+            println!("features:    {}", names.join(", "));
+        }
+    }
+    match db::get(root, name)? {
+        Some(pkg) => {
+            println!("status:      installed ({})", pkg.meta.reason);
+            println!("features on: {}", pkg.meta.features.join(", "));
+            println!("files:       {}", pkg.files.len());
+            if !pkg.meta.dependencies.is_empty() {
+                println!("depends on:  {}", pkg.meta.dependencies.join(", "));
+            }
+        }
+        None => {
+            if !recipe_path.exists() {
+                bail!("unknown package '{}'", name);
+            }
+            println!("status:      not installed");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_list(root: &Path) -> Result<()> {
+    let installed = db::list(root)?;
+    if installed.is_empty() {
+        println!("no packages installed");
+        return Ok(());
+    }
+    for meta in installed {
+        println!(
+            "{}-{} [{}] features: {}",
+            meta.name,
+            meta.version,
+            meta.reason,
+            if meta.features.is_empty() {
+                "-".to_string()
+            } else {
+                meta.features.join(",")
+            }
+        );
+    }
+    Ok(())
+}
+
+fn cmd_sync(repo: &Path) -> Result<()> {
+    // Remote (git) sync is not implemented in this increment; the repo is a
+    // local directory. Report what is available.
+    let mut count = 0;
+    if repo.is_dir() {
+        for entry in std::fs::read_dir(repo)? {
+            if entry?.path().join("recipe.toml").exists() {
+                count += 1;
+            }
+        }
+    }
+    println!(
+        "sync: remote repositories not implemented yet; using local repo {} ({} recipes)",
+        repo.display(),
+        count
+    );
+    Ok(())
+}
+
+fn cmd_verify(root: &Path, name: Option<&str>) -> Result<()> {
+    let names: Vec<String> = match name {
+        Some(n) => {
+            if db::get(root, n)?.is_none() {
+                bail!("package '{}' is not installed", n);
+            }
+            vec![n.to_string()]
+        }
+        None => db::list(root)?.into_iter().map(|m| m.name).collect(),
+    };
+    let mut problems = 0;
+    for n in &names {
+        let pkg = db::get(root, n)?.unwrap();
+        for file in &pkg.files {
+            let path = root.join(file.path.trim_start_matches('/'));
+            match &file.kind {
+                db::FileKind::Dir => {
+                    if !path.is_dir() {
+                        println!("MISSING  {}:{}", n, file.path);
+                        problems += 1;
+                    }
+                }
+                db::FileKind::File { sha256 } => {
+                    if path.symlink_metadata().is_err() {
+                        println!("MISSING  {}:{}", n, file.path);
+                        problems += 1;
+                    } else {
+                        let actual = fetch::sha256_file(&path)
+                            .with_context(|| format!("hashing {}", path.display()))?;
+                        if &actual != sha256 {
+                            println!("MODIFIED {}:{}", n, file.path);
+                            problems += 1;
+                        }
+                    }
+                }
+                db::FileKind::Symlink { target } => match std::fs::read_link(&path) {
+                    Ok(actual) if actual == Path::new(target) => {}
+                    Ok(_) => {
+                        println!("MODIFIED {}:{}", n, file.path);
+                        problems += 1;
+                    }
+                    Err(_) => {
+                        if path.symlink_metadata().is_ok() {
+                            println!("MODIFIED {}:{} (not a symlink)", n, file.path);
+                        } else {
+                            println!("MISSING  {}:{}", n, file.path);
+                        }
+                        problems += 1;
+                    }
+                },
+            }
+        }
+    }
+    if problems == 0 {
+        println!("verify: all files OK");
+    } else {
+        bail!("verify: {} problem(s) found", problems);
+    }
+    Ok(())
+}

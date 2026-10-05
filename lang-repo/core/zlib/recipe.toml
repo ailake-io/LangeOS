@@ -1,0 +1,22 @@
+[package]
+name = "zlib"
+version = "1.3.2"
+description = "The zlib compression library, static build against the rootfs musl"
+license = "Zlib"
+
+[source]
+url = "https://zlib.net/zlib-1.3.2.tar.gz"
+sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"
+
+[dependencies]
+build = ["musl"]
+run = ["musl"]
+
+[build]
+steps = [
+    "sed \"s|/usr|$LANG_ROOT/usr|g\" $LANG_ROOT/usr/lib/musl-gcc.specs > musl-host.specs",
+    "printf '#!/bin/sh\\nexec gcc -specs %s/musl-host.specs -static \"$@\"\\n' \"$PWD\" > cc-musl && chmod +x cc-musl",
+    "CC=\"$PWD/cc-musl\" ./configure --prefix=/usr --static",
+    "make -j${JOBS:-4}",
+    "make DESTDIR=$DESTDIR install",
+]

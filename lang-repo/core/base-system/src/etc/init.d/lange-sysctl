@@ -1,0 +1,7 @@
+#!/sbin/openrc-run
+description="Apply /etc/sysctl.d/*.conf (hardening + performance)"
+depend() { need procfs; before net; }
+start() {
+    for f in /etc/sysctl.conf /etc/sysctl.d/*.conf; do [ -r "$f" ] && sysctl -e -q -p "$f"; done
+    return 0
+}
