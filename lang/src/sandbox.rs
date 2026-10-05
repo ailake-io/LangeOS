@@ -79,3 +79,35 @@ pub fn command(step: &str, root: &std::path::Path, rw: &std::path::Path, network
         cmd
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(step: &str, root: &std::path::Path, rw: &std::path::Path) -> (bool, String) {
+        let o = command(step, root, rw, false).output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned())
+    }
+
+    #[test]
+    fn jail_allows_only_the_build_dir_and_has_no_network() {
+        if !available() {
+            eprintln!("user namespaces unavailable: skipping");
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("lang-jail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, rw) = (base.join("root"), base.join("root/build"));
+        std::fs::create_dir_all(&rw).unwrap();
+        let home = std::env::var("HOME").unwrap();
+        let probe = format!("{home}/.lang-jail-probe");
+        assert!(run(&format!("touch '{}/ok'", rw.display()), &root, &rw).0, "build dir must be writable");
+        assert!(!run(&format!("touch '{probe}'"), &root, &rw).0, "$HOME must be read-only");
+        assert!(!std::path::Path::new(&probe).exists());
+        assert!(!run(&format!("touch '{}/escape'", root.display()), &root, &rw).0, "the target root must be read-only");
+        let (_, net) = run("cat /proc/net/dev", &root, &rw);
+        let ifaces: Vec<&str> = net.lines().skip(2).map(|l| l.split(':').next().unwrap().trim()).collect();
+        assert_eq!(ifaces, vec!["lo"], "only loopback in the empty network namespace");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+}

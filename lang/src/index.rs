@@ -78,4 +78,32 @@ mod tests {
         assert!(super::check_hashes(&idx, &d).is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }
+
+    // A real minisign (prehashed) signature of "lang-index-test\n" made with a throwaway key.
+    const PUB: &str = "untrusted comment: minisign public key: C3778AE54804CD45\nRWRFzQRI5Yp3wziFwNIzMqDPScaG2jh/ov6X15a0LHE4htrYk73GHCoq\n";
+    const SIG: &str = "untrusted comment: signature from rsign secret key\nRURFzQRI5Yp3w6aeNGeYL/4TjO+uRDNpshb0Ja1cMksdmdxkjz7+JNDme3llNU2KSRGs5C1DIqmi5R9YrklYHpEYGf6AXiVH1Qc=\ntrusted comment: timestamp:1791210497\tfile:msg\tprehashed\nmm0TWL8Eo6rZoZD15eGEDZx7sA+ewMB5DKgcT6MEwduKI9wmUhK3AW6M9yb6n+L865PpDKWXHDXNVEEBY32SAQ==\n";
+
+    fn fixture(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let base = std::env::temp_dir().join(format!("lang-sig-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, repo) = (base.join("root"), base.join("repo"));
+        std::fs::create_dir_all(root.join("etc/lang")).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(repo.join("INDEX"), "lang-index-test\n").unwrap();
+        std::fs::write(repo.join("INDEX.minisig"), SIG).unwrap();
+        (root, repo)
+    }
+
+    #[test]
+    fn signed_index_verifies_and_tampering_is_rejected() {
+        let (root, repo) = fixture("ok");
+        // no trusted key configured: unsigned repositories are allowed
+        assert!(!super::verify(&root, &repo).unwrap());
+        std::fs::write(root.join("etc/lang/repo.pub"), PUB).unwrap();
+        assert!(super::verify(&root, &repo).unwrap());
+        std::fs::write(repo.join("INDEX"), "lang-index-test\nextra\n").unwrap();
+        assert!(super::verify(&root, &repo).is_err(), "modified INDEX must fail");
+        std::fs::remove_file(repo.join("INDEX")).unwrap();
+        assert!(super::verify(&root, &repo).is_err(), "missing INDEX must fail when a key is trusted");
+    }
 }

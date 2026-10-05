@@ -8,13 +8,15 @@ DESTDIR) e as imagens são montadas sem root. O chroot continua possível, mas n
 
 ## 0. Pré-requisitos do host
 
+`lang doctor` verifica tudo abaixo e diz o que instalar.
+
 Ferramentas de build usadas pelas receitas (desvio documentado: não são
 construídas pelo `lang` ainda): `gcc`, `make`, `bison`, `flex`, `python3`,
 `meson`, `ninja`, `pkg-config`, `perl`. Para imagens: `qemu-img`, `sfdisk`,
 `mke2fs`, `fakeroot`, `python3`. Para testar: `qemu-system-x86_64`.
 
-Opcional: `kernel.apparmor_restrict_unprivileged_userns=0` (Ubuntu 24.04+) para o
-sandbox de build (`unshare`). Sem isso o `lang` avisa e roda sem isolamento.
+Opcional: `kernel.apparmor_restrict_unprivileged_userns=0` (Ubuntu 24.04+) ou, mais estreito, o perfil
+`contrib/apparmor/lang-unshare` (não testado) para o sandbox de build (`unshare`). Sem isso o `lang` avisa e roda sem isolamento.
 Com ele, cada passo roda com o host e o rootfs alvo **somente-leitura** (só o
 diretório de build, `/tmp` e `/var/tmp` são graváveis) e **sem rede**; receitas que
 precisam baixar algo no build declaram `[build] network = true`.

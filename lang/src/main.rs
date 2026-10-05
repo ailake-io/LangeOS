@@ -1,6 +1,7 @@
 mod apkdb;
 mod builder;
 mod config;
+mod doctor;
 mod db;
 mod features;
 mod fetch;
@@ -62,6 +63,8 @@ enum Commands {
         #[command(subcommand)]
         action: ImageCmd,
     },
+    /// Check the host for the tools, headers and sandbox support the builds need
+    Doctor,
     /// Print the INDEX of the recipe repository (sign it with minisign -> INDEX.minisig)
     Index,
     /// Re-verify SHA-256 hashes of installed files
@@ -124,6 +127,12 @@ fn main() -> Result<()> {
             let images = images.unwrap_or_else(|| repo.join("../images"));
             let prov = image::Provision { user: user.as_deref(), password_hash: password_hash.as_deref(), ssh_key: ssh_key.as_deref(), hostname: hostname.as_deref() };
             image::build(root, &images, &target, out, &prov, lang_bin.as_deref())
+        }
+        Commands::Doctor => {
+            if doctor::run() > 0 {
+                std::process::exit(1);
+            }
+            Ok(())
         }
         Commands::Index => {
             print!("{}", index::generate(&repo)?);

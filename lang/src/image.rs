@@ -149,7 +149,8 @@ fn symlink_loops(stage: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     for e in rd.flatten() {
         let p = e.path();
         match e.file_type() {
-            Ok(t) if t.is_symlink() && points_to_itself(stage, &p) => out.push(p),
+            // a link to a directory (bin -> usr/bin) is the merged-usr layout itself, not a loop
+            Ok(t) if t.is_symlink() && !std::fs::metadata(&p).map(|m| m.is_dir()).unwrap_or(false) && points_to_itself(stage, &p) => out.push(p),
             Ok(t) if t.is_dir() => symlink_loops(stage, &p, out),
             _ => {}
         }
@@ -177,9 +178,7 @@ fn private_work_dir() -> Result<PathBuf> {
 /// Restore the real file from the owning package's .apk.
 fn fix_symlink_loops(root: &Path, stage: &Path, work: &Path) -> Result<()> {
     let mut loops = Vec::new();
-    for d in ["usr/bin", "usr/lib", "usr/libexec"] {
-        symlink_loops(stage, &stage.join(d), &mut loops);
-    }
+    symlink_loops(stage, stage, &mut loops);
     if loops.is_empty() {
         return Ok(());
     }
@@ -188,7 +187,7 @@ fn fix_symlink_loops(root: &Path, stage: &Path, work: &Path) -> Result<()> {
         let rel = format!("/{}", link.strip_prefix(stage)?.to_string_lossy());
         // apk records /bin/x or /sbin/x for what we see as /usr/bin/x (merged-usr)
         let base = link.file_name().unwrap().to_string_lossy();
-        let pkg = [rel.clone(), format!("/bin/{base}"), format!("/sbin/{base}")]
+        let pkg = [rel.clone(), format!("/bin/{base}"), format!("/sbin/{base}"), format!("/usr/sbin/{base}")]
             .iter().find_map(|k| owners.get(k)).with_context(|| format!("{rel} is a symlink loop with no apk owner"))?;
         let dl = work.join("fetch");
         std::fs::create_dir_all(&dl)?;
@@ -208,6 +207,10 @@ fn fix_symlink_loops(root: &Path, stage: &Path, work: &Path) -> Result<()> {
         std::fs::copy(&real, &link)?;
         println!("  fixed symlink loop {rel} (from {pkg})");
     }
+    // nothing may be left self-referencing: fail the build instead of shipping a broken file
+    let mut left = Vec::new();
+    symlink_loops(stage, stage, &mut left);
+    anyhow::ensure!(left.is_empty(), "symlink loops remain after the fix: {left:?}");
     Ok(())
 }
 
@@ -421,4 +424,126 @@ pub fn build(root: &Path, images: &Path, target: &str, out: Option<PathBuf>, pro
         bail!("{target} image is {mb} MB, over the {} MB limit", m.max_mb);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lang-img-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn stage_with_accounts(tag: &str) -> PathBuf {
+        let s = tmp(tag);
+        std::fs::create_dir_all(s.join("etc")).unwrap();
+        std::fs::write(s.join("etc/passwd"), "root:x:0:0:root:/root:/bin/sh\n").unwrap();
+        std::fs::write(s.join("etc/shadow"), "root:!:19000:0:99999:7:::\n").unwrap();
+        std::fs::write(s.join("etc/group"), "root:x:0:\nwheel:x:10:\nvideo:x:12:\n").unwrap();
+        std::fs::write(s.join("etc/hostname"), "langeos\n").unwrap();
+        s
+    }
+
+    fn prov<'a>(user: Option<&'a str>, hash: Option<&'a str>, host: Option<&'a str>) -> Provision<'a> {
+        Provision { user, password_hash: hash, ssh_key: None, hostname: host }
+    }
+
+    #[test]
+    fn provisioning_creates_the_account_and_locks_nothing_else() {
+        let s = stage_with_accounts("prov");
+        provision(&s, &prov(Some("alice"), Some("$6$salt$hash"), Some("srv01"))).unwrap();
+        let rd = |f: &str| std::fs::read_to_string(s.join(f)).unwrap();
+        assert!(rd("etc/passwd").contains("alice:x:1000:1000:alice:/home/alice:/bin/sh"));
+        assert!(rd("etc/shadow").contains("alice:$6$salt$hash:"));
+        assert!(rd("etc/shadow").contains("root:!:"), "root must stay locked");
+        assert!(rd("etc/group").contains("wheel:x:10:alice"));
+        assert!(rd("etc/group").contains("video:x:12:alice"));
+        assert_eq!(rd("etc/hostname"), "srv01\n");
+        assert!(s.join("etc/lange-setup.done").exists(), "provisioned systems skip the wizard");
+        assert_eq!(std::fs::metadata(s.join("home/alice")).unwrap().permissions().mode() & 0o777, 0o700);
+        assert!(rd(".lange-chown").contains("1000 1000 home/alice"));
+    }
+
+    #[test]
+    fn provisioning_rejects_bad_input() {
+        for (u, h, host) in [
+            (Some("root"), Some("$6$a$b"), None),
+            (Some("Bad Name"), Some("$6$a$b"), None),
+            (Some("1abc"), Some("$6$a$b"), None),
+            (Some("alice"), None, None),
+            (Some("alice"), Some("plaintext"), None),
+            (None, None, Some("bad host!")),
+        ] {
+            let s = stage_with_accounts("bad");
+            assert!(provision(&s, &prov(u, h, host)).is_err(), "{u:?} {h:?} {host:?} must be rejected");
+        }
+    }
+
+    #[test]
+    fn detects_the_merged_usr_self_link() {
+        let s = tmp("loop");
+        std::fs::create_dir_all(s.join("usr/bin")).unwrap();
+        symlink("usr/bin", s.join("bin")).unwrap();
+        symlink("usr/bin", s.join("sbin")).unwrap();
+        // alpine ships /bin/udevadm (file) and /sbin/udevadm -> /bin/udevadm: merged, the link points at itself
+        symlink("/bin/udevadm", s.join("usr/bin/udevadm")).unwrap();
+        std::fs::write(s.join("usr/bin/busybox"), "x").unwrap();
+        symlink("/bin/busybox", s.join("usr/bin/ls")).unwrap();
+        assert!(points_to_itself(&s, &s.join("usr/bin/udevadm")));
+        assert!(!points_to_itself(&s, &s.join("usr/bin/ls")), "an applet link to a real file is fine");
+        let mut found = Vec::new();
+        symlink_loops(&s, &s, &mut found);
+        assert_eq!(found, vec![s.join("usr/bin/udevadm")]);
+    }
+
+    #[test]
+    fn tar_keeps_modes_but_owns_everything_by_root() {
+        let s = tmp("tar");
+        std::fs::create_dir_all(s.join("etc")).unwrap();
+        std::fs::create_dir_all(s.join("root")).unwrap();
+        std::fs::set_permissions(s.join("root"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(s.join("etc/shadow"), "x").unwrap();
+        std::fs::set_permissions(s.join("etc/shadow"), std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::write(s.join("doas"), "x").unwrap();
+        std::fs::set_permissions(s.join("doas"), std::fs::Permissions::from_mode(0o4755)).unwrap();
+        symlink("doas", s.join("sudo")).unwrap();
+        let mut buf = Vec::new();
+        {
+            let mut b = tar::Builder::new(&mut buf);
+            append_tree(&mut b, &s, Path::new("")).unwrap();
+            b.finish().unwrap();
+        }
+        let mut seen = std::collections::HashMap::new();
+        for e in tar::Archive::new(&buf[..]).entries().unwrap() {
+            let e = e.unwrap();
+            let h = e.header();
+            assert_eq!((h.uid().unwrap(), h.gid().unwrap()), (0, 0));
+            seen.insert(e.path().unwrap().to_string_lossy().into_owned(), h.mode().unwrap() & 0o7777);
+        }
+        assert_eq!(seen["etc/shadow"], 0o600);
+        assert_eq!(seen["root"], 0o700);
+        assert_eq!(seen["doas"], 0o4755, "setuid must survive");
+        assert!(seen.contains_key("sudo"));
+    }
+
+    #[test]
+    fn group_membership_is_added_once_per_group() {
+        let g = replace_group_member("wheel:x:10:\nvideo:x:12:bob\n", "video", "alice");
+        assert!(g.contains("video:x:12:bob,alice"));
+        assert!(g.contains("wheel:x:10:\n"));
+    }
+
+    #[test]
+    fn work_dirs_are_private_and_unique() {
+        let a = private_work_dir().unwrap();
+        let b = private_work_dir().unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::remove_dir_all(a).unwrap();
+        std::fs::remove_dir_all(b).unwrap();
+    }
 }

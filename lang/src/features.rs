@@ -45,3 +45,40 @@ pub fn resolve(recipe: &Recipe, enable: &[String], disable: &[String]) -> Result
         flags: configure.join(" "),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::recipe::Recipe;
+
+    fn recipe() -> Recipe {
+        toml::from_str(
+            r#"
+[package]
+name = "x"
+version = "1"
+description = "d"
+license = "MIT"
+[build]
+steps = ["true"]
+[features]
+default = ["a"]
+a = { configure = "--with-a" }
+b = { configure = "--with-b" }
+"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn defaults_enable_disable_and_unknown_names() {
+        let r = recipe();
+        let f = super::resolve(&r, &[], &[]).unwrap();
+        assert_eq!(f.flags, "--with-a");
+        let f = super::resolve(&r, &["b".into()], &[]).unwrap();
+        assert!(f.flags.contains("--with-a") && f.flags.contains("--with-b"));
+        let f = super::resolve(&r, &[], &["a".into()]).unwrap();
+        assert_eq!(f.flags, "");
+        // names the recipe does not declare (global config features) are ignored
+        assert!(super::resolve(&r, &["hardened".into()], &[]).is_ok());
+    }
+}

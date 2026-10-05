@@ -1,0 +1,14 @@
+# AppArmor profile: lets /usr/bin/unshare create user namespaces on Ubuntu 24.04+ without turning
+# off kernel.apparmor_restrict_unprivileged_userns for the whole machine (lang's build sandbox
+# runs every step under `unshare --user --map-root-user --mount --pid --net`).
+# Install once (needs root):
+#   sudo cp contrib/apparmor/lang-unshare /etc/apparmor.d/lang-unshare
+#   sudo apparmor_parser -r /etc/apparmor.d/lang-unshare
+# NOT TESTED on the machine this was written on (a global sysctl was used instead); `lang doctor`
+# reports whether the sandbox works after installing it.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile lang-unshare /usr/bin/unshare flags=(unconfined) {
+  userns,
+}
