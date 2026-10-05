@@ -36,6 +36,21 @@ pub struct Unpacked {
     pub files: Vec<FileEntry>,
 }
 
+/// A fresh 0700 directory with an unpredictable name (create_dir fails on anything pre-existing).
+pub fn private_tmp_dir(prefix: &str) -> Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+    for attempt in 0..100u32 {
+        let d = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}-{attempt}", std::process::id()));
+        match std::fs::DirBuilder::new().mode(0o700).create(&d) {
+            Ok(()) => return Ok(d),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    bail!("cannot create a private temporary directory")
+}
+
 pub fn arch() -> &'static str {
     std::env::consts::ARCH
 }
@@ -125,8 +140,11 @@ pub fn pack(root: &Path, name: &str, out_dir: &Path) -> Result<PathBuf> {
 
     std::fs::create_dir_all(out_dir)?;
     let out = out_dir.join(file_name(&meta));
-    let tmp = out.with_extension("lang.tmp");
-    let enc = zstd::stream::write::Encoder::new(std::fs::File::create(&tmp)?, 12)?.auto_finish();
+    // exclusive, non-following temporary file beside the output (unique name), renamed when complete
+    let tmp = out_dir.join(format!(".{}.{}.tmp", file_name(&meta), std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let enc = zstd::stream::write::Encoder::new(f, 12)?.auto_finish();
     let mut b = tar::Builder::new(enc);
     text_entry(&mut b, ".LANG/meta.toml", &toml::to_string_pretty(&meta)?)?;
     text_entry(&mut b, ".LANG/recipe.toml", &recipe_text)?;

@@ -1,0 +1,22 @@
+#!/bin/sh
+# Started by labwc at login: regenerate configs, then wallpaper, panel and (optionally) a terminal.
+# lange-session-start --visuals restarts only the wallpaper and the panel (used by lange-theme).
+lange-theme apply >/dev/null 2>&1
+eval "$(lange-theme env 2>/dev/null)"
+img=
+case "$WALLPAPER" in
+    theme) img=$WALL ;;
+    solid|'') ;;
+    *) img=$WALLPAPER ;;
+esac
+if [ -n "$img" ] && [ -r "$img" ]; then swaybg -i "$img" -m fill >/dev/null 2>&1 &
+else swaybg -c "#${BG:-1d1830}" >/dev/null 2>&1 &
+fi
+case "$PANEL" in
+    none|'') ;;
+    yambar) yambar >/dev/null 2>&1 & ;;
+    *) ${PANEL_CMD:-$PANEL} >/dev/null 2>&1 & ;;
+esac
+[ "$1" = --visuals ] && exit 0
+[ "$AUTOSTART_TERMINAL" = yes ] && lange-terminal >/dev/null 2>&1 &
+wait

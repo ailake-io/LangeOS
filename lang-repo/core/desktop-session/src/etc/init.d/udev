@@ -1,0 +1,5 @@
+#!/sbin/openrc-run
+description="eudev device manager (device nodes get video/input group access)"
+depend() { need sysfs devfs; before dev-mount; }
+start() { ebegin "Starting udevd"; udevd --daemon; eend $?; }
+stop() { ebegin "Stopping udevd"; udevadm control --exit; eend $?; }

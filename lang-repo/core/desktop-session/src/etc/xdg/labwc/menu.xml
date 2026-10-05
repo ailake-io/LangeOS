@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<openbox_menu>
+  <menu id="root-menu" label="">
+    <item label="Terminal"><action name="Execute"><command>lange-terminal</command></action></item>
+    <item label="Launcher"><action name="Execute"><command>lange-launcher</command></action></item>
+    <separator />
+    <menu id="themes" label="Theme">
+      <item label="Gentoo violet"><action name="Execute"><command>lange-theme set gentoo</command></action></item>
+      <item label="Midnight"><action name="Execute"><command>lange-theme set midnight</command></action></item>
+      <item label="Paper (light)"><action name="Execute"><command>lange-theme set paper</command></action></item>
+    </menu>
+    <item label="Edit desktop settings"><action name="Execute"><command>lange-terminal lange-theme edit</command></action></item>
+    <item label="Reload theme"><action name="Execute"><command>lange-theme reload</command></action></item>
+    <separator />
+    <item label="Reboot"><action name="Execute"><command>doas reboot</command></action></item>
+    <item label="Power off"><action name="Execute"><command>doas poweroff</command></action></item>
+    <item label="Exit session"><action name="Exit" /></item>
+  </menu>
+</openbox_menu>

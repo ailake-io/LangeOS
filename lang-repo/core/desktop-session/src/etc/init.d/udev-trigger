@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+description="Replay kernel events so udev configures the devices already present"
+depend() { need udev; }
+start() {
+    ebegin "Triggering udev events"
+    udevadm trigger --type=subsystems --action=add
+    udevadm trigger --type=devices --action=add
+    udevadm settle --timeout=10
+    eend 0
+}

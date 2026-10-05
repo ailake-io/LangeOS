@@ -1,0 +1,11 @@
+# LangeOS theme "paper": colours are RRGGBB without '#'. Copy this file to ~/.config/lange/themes/ and edit it.
+BG=f4f1ea
+SURFACE=e6e1d6
+PANEL=d5cfc0
+FG=2b2a33
+MUTED=6b6878
+ACCENT=6a4fb0
+ACCENT2=cbbfe8
+WALL=/usr/share/lange/wallpapers/paper.png
+TERM0=f4f1ea; TERM1=b4233f; TERM2=2f7d3a; TERM3=8a6a12; TERM4=2f5fb3; TERM5=7a3fa6; TERM6=1f7f87; TERM7=2b2a33
+TERM8=8b8794; TERM9=d03a56; TERM10=3f9a4d; TERM11=a27f1f; TERM12=4375c9; TERM13=9253bf; TERM14=2b9aa3; TERM15=15141a

@@ -1,0 +1,11 @@
+# LangeOS theme "midnight": colours are RRGGBB without '#'. Copy this file to ~/.config/lange/themes/ and edit it.
+BG=0f1419
+SURFACE=18202b
+PANEL=1f2a38
+FG=d6dde6
+MUTED=7f8b99
+ACCENT=5ab0f0
+ACCENT2=2b6fb0
+WALL=/usr/share/lange/wallpapers/midnight.png
+TERM0=0f1419; TERM1=e06c75; TERM2=98c379; TERM3=e5c07b; TERM4=61afef; TERM5=c678dd; TERM6=56b6c2; TERM7=d6dde6
+TERM8=4b5563; TERM9=f08a93; TERM10=a8d68a; TERM11=ecd08e; TERM12=7fc0f7; TERM13=d68ee8; TERM14=77c7d2; TERM15=f2f5f8

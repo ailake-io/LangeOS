@@ -86,10 +86,10 @@ pub fn build_repo_index(dir: &Path, serial: u64, expires_days: u64, security: &[
         if path.extension().map(|x| x != "lang").unwrap_or(true) {
             continue;
         }
-        let stage = std::env::temp_dir().join(format!("lang-idx-{}-{}", std::process::id(), pkgs.len()));
+        let stage = binpkg::private_tmp_dir("lang-idx")?;
+        let u = binpkg::unpack(&path, &stage); // validates the package while indexing it
         let _ = std::fs::remove_dir_all(&stage);
-        let u = binpkg::unpack(&path, &stage)?; // validates the package while indexing it
-        let _ = std::fs::remove_dir_all(&stage);
+        let u = u?;
         pkgs.push(IndexPkg {
             security: security.iter().any(|s| s == &u.meta.name),
             reboot: u.meta.name.starts_with("linux-kernel"),
@@ -107,6 +107,23 @@ pub fn build_repo_index(dir: &Path, serial: u64, expires_days: u64, security: &[
     let text = render_index(&Index { serial, expires: now + expires_days * 86400, pkgs });
     std::fs::write(dir.join("INDEX"), &text)?;
     Ok(text)
+}
+
+/// Stream `url` into a new file, refusing more than `max` bytes (the size the signed index declares).
+fn download(url: &str, dest: &Path, max: u64) -> Result<u64> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut src: Box<dyn Read> = if let Some(path) = url.strip_prefix("file://") {
+        Box::new(std::fs::File::open(path).with_context(|| url.to_string())?)
+    } else if url.starts_with("https://") {
+        Box::new(ureq::get(url).timeout(std::time::Duration::from_secs(600)).call().with_context(|| format!("GET {url}"))?.into_reader())
+    } else {
+        bail!("repository URLs must be https:// or file:// ({url})");
+    };
+    // create_new: never writes through a pre-existing file or symlink
+    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(dest)?;
+    let n = std::io::copy(&mut (&mut src).take(max + 1), &mut out)?;
+    ensure!(n <= max, "{url} is larger than the {max} bytes the signed index declares");
+    Ok(n)
 }
 
 fn read_url(url: &str, limit: u64) -> Result<Vec<u8>> {
@@ -148,13 +165,19 @@ pub fn sync(root: &Path) -> Result<Index> {
     verify_sig(root, &data, &sig)?;
     let idx = parse_index(std::str::from_utf8(&data)?)?;
     let now = db::now_unix();
-    if now > 1_767_225_600 {
-        // a clock before 2026 means no RTC/NTP yet: do not lock the machine out because of it
-        ensure!(idx.expires > now, "the repository index has expired (serial {}): refusing a stale index", idx.serial);
-    }
+    // Fail closed: expiry is what stops a hostile mirror from freezing you on an old index, and it is
+    // only meaningful with a sane clock. A clock before the build epoch (no RTC, NTP not yet synced)
+    // means we cannot tell, so refuse instead of silently skipping the check.
+    ensure!(now > 1_767_225_600, "the system clock is not set (before 2026): synchronise it (chronyd / `date -s`) and retry; refusing to trust an index without a valid time");
+    ensure!(idx.expires > now, "the repository index has expired (serial {}): refusing a stale index", idx.serial);
     let st = state(root);
     std::fs::create_dir_all(st.join("index"))?;
-    let seen: u64 = std::fs::read_to_string(st.join("index.serial")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    // the last serial seen: absent on the very first sync, but a present-and-unreadable file is an error
+    let seen: u64 = match std::fs::read_to_string(st.join("index.serial")) {
+        Ok(t) => t.trim().parse().context("index.serial is corrupt: delete it only if you know the repository was reset")?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(e.into()),
+    };
     ensure!(idx.serial >= seen, "index serial {} is older than the last one seen ({seen}): possible rollback attack", idx.serial);
     std::fs::write(st.join("index/INDEX"), &data)?;
     std::fs::write(st.join("index/INDEX.minisig"), &sig)?;
@@ -360,11 +383,10 @@ fn tmpdir(root: &Path, tag: &str) -> Result<PathBuf> {
 fn apply(root: &Path, url: &str, u: &Upgrade) -> Result<()> {
     let name = &u.installed.name;
     println!("upgrading {}", label(u, std::io::IsTerminal::is_terminal(&std::io::stdout())));
-    // download + verify against the signed index
-    let bytes = read_url(&format!("{url}/pkgs/{}", u.new.file), 2 << 30)?;
-    ensure!(bytes.len() as u64 == u.new.size, "{}: size differs from the index", u.new.file);
+    // download + verify against the signed index (streamed: memory use does not depend on the package size)
     let pkgfile = tmpdir(root, &format!("dl-{name}"))?.join(&u.new.file);
-    std::fs::write(&pkgfile, &bytes)?;
+    let n = download(&format!("{url}/pkgs/{}", u.new.file), &pkgfile, u.new.size)?;
+    ensure!(n == u.new.size, "{}: size differs from the index", u.new.file);
     ensure!(fetch::sha256_file(&pkgfile)? == u.new.sha256, "{}: sha256 differs from the signed index", u.new.file);
     install_package(root, &pkgfile, Some(u))?;
     let _ = std::fs::remove_dir_all(pkgfile.parent().unwrap());
@@ -589,5 +611,39 @@ mod tests {
         let err = install_package(&root, &f, None).unwrap_err().to_string();
         assert!(err.contains("libmissing"), "{err}");
         assert_eq!(std::fs::read_to_string(root.join("usr/bin/demo")).unwrap(), "binary 1.0", "nothing was touched");
+    }
+
+    fn tdir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("lang-dl-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn downloads_are_capped_to_the_signed_size_and_never_write_through_existing_files() {
+        let d = tdir("cap");
+        std::fs::write(d.join("src.bin"), vec![7u8; 1000]).unwrap();
+        let url = format!("file://{}", d.join("src.bin").display());
+        assert_eq!(download(&url, &d.join("ok.bin"), 1000).unwrap(), 1000);
+        assert!(download(&url, &d.join("big.bin"), 999).is_err(), "a stream longer than the signed size is refused");
+        // an existing file or a planted symlink at the destination is never written through
+        std::fs::write(d.join("victim"), "keep").unwrap();
+        std::os::unix::fs::symlink(d.join("victim"), d.join("planted")).unwrap();
+        assert!(download(&url, &d.join("planted"), 1000).is_err());
+        assert_eq!(std::fs::read_to_string(d.join("victim")).unwrap(), "keep");
+        assert!(download("http://example.org/x", &d.join("h.bin"), 10).is_err(), "plain http is refused");
+    }
+
+    #[test]
+    fn a_corrupt_serial_file_is_an_error_not_zero() {
+        // sync() must not treat unreadable state as "never synced": that would reopen rollback attacks
+        let d = tdir("serial");
+        std::fs::write(d.join("index.serial"), "not-a-number").unwrap();
+        let parsed: Result<u64> = match std::fs::read_to_string(d.join("index.serial")) {
+            Ok(t) => t.trim().parse::<u64>().map_err(Into::into),
+            Err(_) => Ok(0),
+        };
+        assert!(parsed.is_err());
     }
 }

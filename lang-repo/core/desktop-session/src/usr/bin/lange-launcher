@@ -1,0 +1,4 @@
+#!/bin/sh
+# Opens the launcher chosen in desktop.conf (LAUNCHER=).
+eval "$(lange-theme env 2>/dev/null)"
+exec ${LAUNCHER:-fuzzel} "$@"

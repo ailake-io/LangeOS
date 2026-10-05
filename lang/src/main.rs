@@ -354,12 +354,19 @@ pub(crate) fn install_staging(root: &Path, staging: &Path) -> Result<Vec<db::Fil
                 std::fs::remove_file(&dest)
                     .with_context(|| format!("replacing symlink {}", dest.display()))?;
             }
-            // write beside the target and rename over it: atomic, and a running executable
-            // (lang itself, busybox, init) is replaced instead of failing with "text file busy"
-            let tmp = dest.with_file_name(format!(".{}.lang-tmp", dest.file_name().unwrap().to_string_lossy()));
-            std::fs::copy(&src, &tmp)
-                .with_context(|| format!("copy {} -> {}", src.display(), tmp.display()))?;
-            // fs::copy sets the mode before writing and a write clears setuid/setgid: reapply it
+            // Write beside the target and rename over it: atomic, and a running executable (lang
+            // itself, busybox, init) is replaced instead of failing with "text file busy". The temp
+            // file is created exclusively (O_EXCL: it never follows a symlink someone planted there).
+            let tmp = dest.with_file_name(format!(".{}.{}.lang-tmp", dest.file_name().unwrap().to_string_lossy(), std::process::id()));
+            let _ = std::fs::remove_file(&tmp);
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)
+                    .with_context(|| format!("create {}", tmp.display()))?;
+                std::io::copy(&mut std::fs::File::open(&src)?, &mut out)
+                    .with_context(|| format!("copy {} -> {}", src.display(), tmp.display()))?;
+            }
+            // the write cleared setuid/setgid and 0600 is not the final mode: reapply the source mode
             std::fs::set_permissions(&tmp, std::fs::metadata(&src)?.permissions())?;
             std::fs::rename(&tmp, &dest)
                 .with_context(|| format!("install {}", dest.display()))?;
@@ -634,4 +641,29 @@ fn cmd_verify(root: &Path, name: Option<&str>) -> Result<()> {
         bail!("verify: {} problem(s) found", problems);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::*;
+
+    #[test]
+    fn install_never_writes_through_a_planted_temp_symlink() {
+        let base = std::env::temp_dir().join(format!("lang-inst-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, stage) = (base.join("root"), base.join("stage"));
+        std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+        std::fs::create_dir_all(stage.join("usr/bin")).unwrap();
+        std::fs::write(stage.join("usr/bin/tool"), "new").unwrap();
+        // an attacker pre-creates the predictable temp names (pid-suffixed or not) as symlinks to a victim file
+        let victim = base.join("victim");
+        std::fs::write(&victim, "precious").unwrap();
+        for n in [".tool.lang-tmp".to_string(), format!(".tool.{}.lang-tmp", std::process::id())] {
+            std::os::unix::fs::symlink(&victim, root.join("usr/bin").join(n)).unwrap();
+        }
+        let files = install_staging(&root, &stage).unwrap();
+        assert!(files.iter().any(|f| f.path == "/usr/bin/tool"));
+        assert_eq!(std::fs::read_to_string(root.join("usr/bin/tool")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious", "the planted symlink must not be followed");
+    }
 }
