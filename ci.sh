@@ -1,20 +1,30 @@
 #!/bin/sh
-# CI do LangeOS: testes unitários, build do zero em dois roots, comparação dos
-# hashes (reprodutibilidade) e, se IMAGES=1, imagens com limite de tamanho.
-# PKGS="..." muda os pacotes (padrão: rápidos; use o conjunto completo do core
-# num runner dedicado — leva horas por causa do gcc/binutils).
+# CI do LangeOS: testes, build do zero em dois roots separados e comparação dos arquivos instalados
+# (reprodutibilidade), e, se IMAGES=1, imagens com limite de tamanho.
+#   PKGS="..."   pacotes a construir (padrão: núcleo pequeno; PKGS=full inclui binutils e gcc, ~1 h)
+#   KEEP=1       mantém os roots em /tmp/lang-ci-* para inspecionar diferenças
 set -e
 cd "$(dirname "$0")"
-PKGS=${PKGS:-"hello world-greeter xz-greeter"}
-W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+case "${PKGS:-}" in
+    full) PKGS="linux-headers musl m4 make zlib bsd-compat-headers ca-certificates libcap busybox doas binutils gcc" ;;
+    '') PKGS="linux-headers musl m4 make zlib bsd-compat-headers ca-certificates libcap busybox doas hello world-greeter xz-greeter" ;;
+esac
+W=$(mktemp -d /tmp/lang-ci-XXXXXX); [ -n "$KEEP" ] || trap 'rm -rf "$W"' EXIT
 (cd lang && cargo test -q && cargo build -q)
 L=$PWD/lang/target/debug/lang
 for r in a b; do
     for p in $PKGS; do "$L" --root "$W/$r" --repo lang-repo/core install "$p" >/dev/null; done
-    # só f/l (hash e alvo): meta tem timestamp; o conjunto de arquivos e seus hashes é o artefato
-    cat "$W/$r"/var/db/lang/*/files | sort > "$W/$r.manifest"
+    # manifesto: caminho + hash de cada arquivo/symlink instalado (meta tem timestamp, fica de fora)
+    cat "$W/$r"/var/db/lang/*/files | grep -v '^d ' | sort > "$W/$r.manifest"
 done
-cmp "$W/a.manifest" "$W/b.manifest" && echo "reprodutivel: $(wc -l < "$W/a.manifest") entradas idênticas em 2 builds"
+if cmp -s "$W/a.manifest" "$W/b.manifest"; then
+    echo "reprodutivel: $(wc -l < "$W/a.manifest") arquivos idênticos em 2 builds ($PKGS)"
+else
+    echo "NÃO reprodutível: $(diff "$W/a.manifest" "$W/b.manifest" | grep -c '^<') arquivo(s) diferem:"
+    diff "$W/a.manifest" "$W/b.manifest" | grep '^<' | awk '{print "  " $NF}' | sort -u | head -40
+    [ -n "$KEEP" ] && echo "roots mantidos em $W"
+    exit 1
+fi
 if [ -n "$IMAGES" ]; then
     for t in docker wsl qcow2; do "$L" --root "${IMAGES_ROOT:?defina IMAGES_ROOT}" --repo lang-repo/core image build --target $t --out "$W/$t.out"; done
 fi

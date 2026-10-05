@@ -23,6 +23,12 @@ struct Manifest {
     /// "aarch64" the lang packages are only the architecture-independent ones; `lang` itself is
     /// supplied with --lang-bin and the applet links are created through qemu-aarch64.
     arch: Option<String>,
+    /// Other manifests whose `apk` and `services` are merged into this one (e.g. "basics").
+    #[serde(default)]
+    include: Vec<String>,
+    /// Edition manifests whose package lists are embedded in the image (for lange-install).
+    #[serde(default)]
+    editions: Vec<String>,
     /// OpenRC services to enable, as "<runlevel>:<service>" (e.g. "default:dropbear").
     #[serde(default)]
     services: Vec<String>,
@@ -245,6 +251,40 @@ fn enable_services(stage: &Path, services: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn load_manifest(images: &Path, name: &str) -> Result<Manifest> {
+    let path = images.join(format!("{name}.toml"));
+    toml::from_str(&std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?)
+        .with_context(|| format!("parsing {}", path.display()))
+}
+
+/// The manifest with its `include`d manifests' apk packages and services merged in (order kept,
+/// duplicates dropped).
+fn merged(images: &Path, name: &str) -> Result<Manifest> {
+    let mut m = load_manifest(images, name)?;
+    for inc in m.include.clone() {
+        let i = load_manifest(images, &inc)?;
+        m.apk.extend(i.apk);
+        m.services.extend(i.services);
+    }
+    let mut seen = std::collections::HashSet::new();
+    m.apk.retain(|p| seen.insert(p.clone()));
+    let mut seen = std::collections::HashSet::new();
+    m.services.retain(|p| seen.insert(p.clone()));
+    Ok(m)
+}
+
+/// Write each edition's package and service lists where lange-install finds them.
+fn embed_editions(images: &Path, stage: &Path, editions: &[String]) -> Result<()> {
+    let dir = stage.join("usr/share/lange/editions");
+    for ed in editions {
+        let em = merged(images, ed)?;
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join(format!("{ed}.apk")), em.apk.join("\n") + "\n")?;
+        std::fs::write(dir.join(format!("{ed}.services")), em.services.join("\n") + "\n")?;
+    }
+    Ok(())
+}
+
 /// Non-interactive provisioning (skips the first-boot wizard): account, groups, hostname, SSH key.
 /// root stays locked. Ownership of /home is fixed by mkimage.sh through the .lange-chown list.
 pub struct Provision<'a> {
@@ -355,8 +395,7 @@ fn append_tree<W: std::io::Write>(b: &mut tar::Builder<W>, dir: &Path, rel: &Pat
 }
 
 pub fn build(root: &Path, images: &Path, target: &str, out: Option<PathBuf>, prov: &Provision, lang_bin: Option<&Path>) -> Result<()> {
-    let mpath = images.join(format!("{target}.toml"));
-    let m: Manifest = toml::from_str(&std::fs::read_to_string(&mpath).with_context(|| format!("reading {}", mpath.display()))?)?;
+    let m = merged(images, target)?;
     let work = private_work_dir()?;
     let stage_dir = work.join("rootfs");
     stage(root, &m.packages, &stage_dir)?;
@@ -374,6 +413,7 @@ pub fn build(root: &Path, images: &Path, target: &str, out: Option<PathBuf>, pro
         std::fs::copy(lb, stage_dir.join("usr/bin/lang"))?;
         std::fs::set_permissions(stage_dir.join("usr/bin/lang"), std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     }
+    embed_editions(images, &stage_dir, &m.editions)?;
     enable_services(&stage_dir, &m.services)?;
     provision(&stage_dir, prov)?;
     let kind = m.kind.as_deref().unwrap_or(target);
@@ -545,5 +585,39 @@ mod tests {
         assert_eq!(std::fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700);
         std::fs::remove_dir_all(a).unwrap();
         std::fs::remove_dir_all(b).unwrap();
+    }
+
+    #[test]
+    fn every_image_manifest_is_consistent() {
+        let images = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lang-repo/images");
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lang-repo/core");
+        let mut n = 0;
+        for e in std::fs::read_dir(&images).unwrap() {
+            let path = e.unwrap().path();
+            if path.extension().map(|x| x != "toml").unwrap_or(true) {
+                continue;
+            }
+            let name = path.file_stem().unwrap().to_str().unwrap().to_string();
+            let m = merged(&images, &name).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            for p in &m.packages {
+                assert!(repo.join(p).join("recipe.toml").exists(), "{name}: unknown lang package '{p}'");
+            }
+            for inc in m.include.iter().chain(&m.editions) {
+                assert!(images.join(format!("{inc}.toml")).exists(), "{name}: unknown manifest '{inc}'");
+            }
+            assert!(m.apk.iter().all(|p| !p.trim().is_empty()), "{name}: empty apk name");
+            for sv in &m.services {
+                let (lvl, svc) = sv.split_once(':').unwrap_or_else(|| panic!("{name}: service '{sv}' needs <runlevel>:<name>"));
+                assert!(!lvl.is_empty() && !svc.is_empty());
+            }
+            // full editions need the basics and exactly one kernel
+            if m.apk.len() > 20 {
+                assert!(m.apk.iter().any(|p| p == "xfsprogs"), "{name}: missing the filesystem basics");
+            }
+            let kernels = m.packages.iter().filter(|p| p.starts_with("linux-kernel")).count();
+            assert!(kernels <= 1, "{name}: more than one kernel package");
+            n += 1;
+        }
+        assert!(n >= 8, "found only {n} manifests");
     }
 }

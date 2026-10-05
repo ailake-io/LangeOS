@@ -1,0 +1,54 @@
+# LangeOS 1.0: escopo fechado
+
+Objetivo: um sistema que se **instala, se usa e se atualiza** com segurança, dentro de orçamentos fixos de
+performance e tamanho. O que não está abaixo em "Entra" fica para depois da 1.0, de propósito.
+
+## Entra na 1.0
+
+| Área | Entrega | Estado |
+|---|---|---|
+| Edições | **server** (terminal), **desktop** (Wayland leve com perfil gamer), docker, wsl | pronto (VM) |
+| Instalação | uma ISO por edição (server ≤ 60 MB, desktop ≤ 85 MB) + `lange-install` (GPT, BIOS+UEFI, escolha de filesystem); o conjunto da edição vem pela rede | em teste |
+| **Filesystems** | ext4, **xfs, btrfs (zstd), f2fs** como raiz; FAT/exFAT/NTFS, FUSE, overlay, squashfs, NFS/SMB cliente; ferramentas e ACLs | kernel + instalador: em teste |
+| **Básico de distro** | man pages (mandoc), nano, bash, tzdata, teclados (kbd), htop, curl/rsync/tmux, iproute2/ethtool/pciutils/usbutils/smartmontools, ferramentas de disco | pronto nos manifestos (`basics.toml`) |
+| Login/contas | root bloqueado, sem senha padrão, assistente de primeiro boot, `doas` | pronto |
+| Rede | DHCP com fio, Wi-Fi (`iwd`) no desktop | pronto (Wi-Fi só com radios virtuais) |
+| Segurança | hardening de kernel/sysctl, firewall deny-by-default, SSH só por chave, builds em sandbox, índice assinado, `lange-audit` | a fazer: `lange-audit` |
+| Atualizações | repositório assinado + pacotes binários + `lang upgrade` + `lange-update` | a fazer |
+| Personalização | desktop em texto simples (temas, programas, atalhos), visual violeta inspirado no Gentoo | em andamento |
+| Raspberry Pi | imagem aarch64 (beta: só testada em QEMU) | beta |
+
+## Orçamentos (verificados no CI e em `lange-audit`)
+
+| Métrica | Orçamento | Hoje |
+|---|---|---|
+| ISO server (live + instalador) | **≤ 60 MB** | 51 MB |
+| ISO desktop (kernel gráfico incluso) | ≤ 85 MB | a medir |
+| Imagem Docker | ≤ 25 MB | 18 MB |
+| Server instalado, RAM ociosa | ≤ 32 MB | 16 MB |
+| Desktop com sessão, RAM em uso | ≤ 160 MB | ~100 MB |
+| Server, boot até o login | ≤ 10 s (KVM) | a medir |
+| Server, disco instalado | ≤ 150 MB | ~90 MB |
+
+## Linha de base de segurança (`lange-audit` deve passar)
+
+- root bloqueado; nenhuma conta com senha vazia; nenhum UID 0 além do root.
+- Portas escutando só as esperadas (server: SSH); firewall com política `drop` na entrada.
+- `sysctl` de hardening aplicado (`kptr_restrict`, `dmesg_restrict`, `yama.ptrace_scope`, BPF não privilegiado off).
+- Único binário setuid: `doas` (lista de permitidos explícita).
+- Diretórios graváveis por todos: só `/tmp` e `/dev/shm`, com sticky bit.
+- Modos corretos: `/etc/shadow` 0600, `/root` 0700.
+
+## Fica para depois da 1.0
+
+LUKS/initramfs; Secure Boot; file server (Samba/NFS);
+kernel aarch64 próprio e Pi 5; `rustc` a partir do source; ferramentas de host hermeticas (bison/meson);
+container glibc próprio (Flatpak cobre); instalador gráfico; Portage (decisão: não incluir).
+
+## Ordem de execução
+
+1. `lange-audit` + orçamentos no CI.
+2. Instalador com edições pela rede (ISO continua pequena).
+3. Sistema de atualização (repositório assinado, binpkgs, `lang upgrade`, `lange-update`).
+4. Tema/personalização do desktop.
+5. Medir, fechar a RC1, documentar, publicar na `develop`.

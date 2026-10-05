@@ -1,0 +1,16 @@
+# The basics of a normal distribution, shared by every full edition (include = ["basics"]).
+# Everything here is small (about 25 MB installed together); sizes measured against Alpine v3.22.
+packages = []
+max_mb = 0
+apk = [
+  # filesystems: ext4/xfs/btrfs/f2fs/FAT/exFAT/NTFS userspace, FUSE, NFS and SMB clients
+  "e2fsprogs", "e2fsprogs-extra", "xfsprogs", "btrfs-progs", "f2fs-tools", "dosfstools", "exfatprogs",
+  "ntfs-3g", "ntfs-3g-progs", "fuse3", "nfs-utils", "cifs-utils",
+  # disks and hardware
+  "parted", "sgdisk", "lsblk", "blkid", "findmnt", "pciutils", "usbutils", "ethtool", "smartmontools",
+  # documentation, editors, locale/time/keyboard
+  "nano", "mandoc", "mandoc-doc", "man-pages", "tzdata", "kbd", "kbd-bkeymaps",
+  # everyday tools
+  "bash", "tmux", "htop", "procps-ng", "file", "curl", "rsync", "tar", "xz", "bzip2", "zstd",
+  "iproute2", "iputils", "bind-tools", "dropbear-dbclient",
+]

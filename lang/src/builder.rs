@@ -4,6 +4,10 @@ use anyhow::{bail, Context, Result};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+/// 2026-01-01T00:00:00Z: the fixed "build time" every recipe sees (compilers and tools that honour
+/// SOURCE_DATE_EPOCH embed it instead of the wall clock, so two builds can match bit for bit).
+const REPRO_EPOCH: &str = "1767225600";
+
 /// Extract the source (if any), run the build steps with DESTDIR pointing at
 /// a staging dir, and return the staging dir. Nothing outside
 /// <root>/var/cache/lang/build is touched.
@@ -45,6 +49,15 @@ pub fn build(
     };
 
     let abs_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    // Where the root lives must not leak into the binaries (two builds in different roots would
+    // differ): map the build dir and the root to fixed names. gcc applies the last matching map, so
+    // the longer (build dir) goes last.
+    let abs_base = std::fs::canonicalize(&base).unwrap_or_else(|_| base.clone());
+    let repro = format!("-ffile-prefix-map={}=/lang-root -ffile-prefix-map={}=/build", abs_root.display(), abs_base.display());
+    let cflags = match extra_env.iter().find(|(k, _)| k == "CFLAGS") {
+        Some((_, v)) => format!("{v} {repro}"),
+        None => format!("-O2 {repro}"),
+    };
     for step in &recipe.build.steps {
         println!("  $ {}", step);
         let mut cmd = sandbox::command(step, &abs_root, &base, recipe.build.network);
@@ -52,7 +65,15 @@ pub fn build(
             .env("DESTDIR", &staging)
             .env("FEATURE_FLAGS", feature_flags)
             .env("LANG_ROOT", &abs_root)
-            .envs(extra_env.iter().map(|(k, v)| (k, v)));
+            // deterministic inputs: embedded dates, locale, timezone and the kernel's build identity
+            .env("SOURCE_DATE_EPOCH", REPRO_EPOCH)
+            .env("TZ", "UTC")
+            .env("LC_ALL", "C")
+            .env("KBUILD_BUILD_USER", "lang")
+            .env("KBUILD_BUILD_HOST", "langeos")
+            .env("KBUILD_BUILD_TIMESTAMP", "Thu Jan  1 00:00:00 UTC 2026")
+            .envs(extra_env.iter().filter(|(k, _)| k != "CFLAGS").map(|(k, v)| (k, v)))
+            .env("CFLAGS", &cflags);
         if let Some(f) = &source_file {
             cmd.env("LANG_SOURCE", f);
         }

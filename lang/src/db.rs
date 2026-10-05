@@ -6,10 +6,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const REASON_EXPLICIT: &str = "explicit";
 pub const REASON_DEPENDENCY: &str = "dependency";
 
-#[derive(Debug, Serialize, Deserialize)]
+fn one() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Meta {
     pub name: String,
     pub version: String,
+    #[serde(default = "one")]
+    pub release: u32,
     pub installed_at: u64,
     pub features: Vec<String>,
     pub dependencies: Vec<String>,

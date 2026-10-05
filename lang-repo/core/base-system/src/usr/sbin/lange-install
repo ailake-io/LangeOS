@@ -2,7 +2,9 @@
 # lange-install: install LangeOS from the live ISO to a disk.
 #   GPT layout: 1 MiB BIOS boot, 256 MiB EFI system partition (FAT32), the rest ext4 root.
 #   Bootable on BIOS (GRUB i386-pc) and UEFI (GRUB x86_64-efi, removable path EFI/BOOT/BOOTX64.EFI).
-# usage: lange-install [DISK]        (as root; DESTROYS the disk; accounts are created on first boot)
+# usage: lange-install [--fs ext4|xfs|btrfs|f2fs] [--edition NAME|base] [DISK]
+#   as root; DESTROYS the disk; accounts are created on first boot.
+#   --edition installs that edition's package set from the network after copying the system.
 set -e
 umask 022   # doas/login set 027: the new system's /home, /etc/fstab, grub.cfg must stay world-readable
 [ "$(id -u)" = 0 ] || { echo "run as root: doas lange-install"; exit 1; }
@@ -25,8 +27,33 @@ for t in sgdisk mke2fs mkfs.vfat blkid grub-mkimage grub-bios-setup; do
     command -v "$t" >/dev/null || die "missing tool: $t"
 done
 
+# --- options ---
+FS= ED= DISK=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --fs) FS=$2; shift 2 ;;
+        --edition) ED=$2; shift 2 ;;
+        -*) die "unknown option $1" ;;
+        *) DISK=$1; shift ;;
+    esac
+done
+if [ -z "$FS" ]; then
+    printf 'Filesystem for the system partition [ext4] (ext4, xfs, btrfs, f2fs): '; read -r FS; FS=${FS:-ext4}
+fi
+case "$FS" in ext4|xfs|btrfs|f2fs) ;; *) die "unsupported filesystem '$FS'" ;; esac
+command -v "$(case $FS in ext4) echo mke2fs ;; *) echo mkfs.$FS ;; esac)" >/dev/null || die "mkfs for $FS is not on this media"
+EDDIR=/usr/share/lange/editions
+if [ -z "$ED" ]; then
+    set -- $(ls "$EDDIR" 2>/dev/null | sed -n 's/\.apk$//p')
+    if [ $# -gt 0 ]; then
+        printf 'Edition to install: base (minimal), %s [%s]: ' "$*" "$1"; read -r ED; ED=${ED:-$1}
+    else ED=base; fi
+fi
+[ "$ED" = base ] || [ -r "$EDDIR/$ED.apk" ] || die "unknown edition '$ED'"
+case "$ED" in desktop|gaming) case "$K" in *-ui) ;; *) die "edition $ED needs the graphical kernel (use the desktop ISO)" ;; esac ;; esac
+
 # --- choose the disk ---
-if [ -n "$1" ]; then DISK=$1; else
+if [ -n "$DISK" ]; then :; else
     say "Disks:"
     for b in /sys/block/*; do
         n=${b##*/}
@@ -49,7 +76,12 @@ sgdisk --zap-all "$DISK" >/dev/null
 sgdisk -n1:0:+1M -t1:EF02 -c1:biosboot -n2:0:+256M -t2:EF00 -c2:esp -n3:0:0 -t3:8300 -c3:langeos "$DISK" >/dev/null
 sleep 1; mdev -s 2>/dev/null || true
 mkfs.vfat -F32 -n LANGEESP "${PART}2" >/dev/null
-mke2fs -q -t ext4 -L langeos "${PART}3"
+case "$FS" in
+    ext4) mke2fs -q -t ext4 -L langeos "${PART}3"; MOPT=defaults,noatime,errors=remount-ro ;;
+    xfs) mkfs.xfs -q -f -L langeos "${PART}3"; MOPT=defaults,noatime ;;
+    btrfs) mkfs.btrfs -q -f -L langeos "${PART}3"; MOPT=defaults,noatime,compress=zstd:1 ;;
+    f2fs) mkfs.f2fs -q -f -l langeos "${PART}3"; MOPT=defaults,noatime ;;
+esac
 ROOTUUID=$(blkid -s UUID -o value "${PART}3" 2>/dev/null || blkid "${PART}3" | sed -n 's/.*[^A-Z]UUID="\([^"]*\)".*/\1/p')
 ESPUUID=$(blkid -s UUID -o value "${PART}2" 2>/dev/null || blkid "${PART}2" | sed -n 's/.*[^A-Z]UUID="\([^"]*\)".*/\1/p')
 PARTUUID=$(sgdisk -i3 "$DISK" | sed -n 's/^Partition unique GUID: //p' | tr 'A-F' 'a-f')
@@ -85,7 +117,7 @@ cp "$MEDIA"/boot/System.map-* "$MEDIA"/boot/config-* "$TARGET/boot/" 2>/dev/null
 # --- fstab ---
 cat > "$TARGET/etc/fstab" <<EOF
 # pass 0: the kernel mounts the root read-write, so boot-time fsck must not touch it (ext4 is journaled)
-UUID=$ROOTUUID  /          ext4      defaults,noatime,errors=remount-ro  0 0
+UUID=$ROOTUUID  /          $FS      $MOPT  0 0
 UUID=$ESPUUID   /boot/efi  vfat      umask=0077,noatime                  0 0
 proc            /proc      proc      nosuid,nodev,noexec,hidepid=2       0 0
 sysfs           /sys       sysfs     nosuid,nodev,noexec                 0 0
@@ -101,7 +133,7 @@ terminal_input serial console
 terminal_output serial console
 set timeout=3
 menuentry "LangeOS" {
-    linux /boot/$K root=PARTUUID=$PARTUUID rw console=tty0 console=ttyS0,115200 init=/bin/busybox init
+    linux /boot/$K root=PARTUUID=$PARTUUID rootfstype=$FS rw console=tty0 console=ttyS0,115200 init=/bin/busybox init
 }
 EOF
 EARLY=$(mktemp)   # private temp file, not a predictable /tmp name
@@ -110,7 +142,7 @@ cat > "$EARLY" <<EOF
 search --no-floppy --fs-uuid --set=root $ROOTUUID
 set prefix=(\$root)/boot/grub
 EOF
-MODS="part_gpt ext2 fat search search_fs_uuid normal linux boot configfile serial terminal gzio"
+MODS="part_gpt ext2 xfs btrfs f2fs fat search search_fs_uuid normal linux boot configfile serial terminal gzio"
 # BIOS
 mkdir -p "$TARGET/boot/grub/i386-pc"
 cp "$MEDIA"/boot/grub/i386-pc/*.mod "$MEDIA"/boot/grub/i386-pc/*.lst "$TARGET/boot/grub/i386-pc/"
@@ -127,6 +159,25 @@ if [ -d "$MEDIA/boot/grub/x86_64-efi" ]; then
         -o "$TARGET/boot/efi/EFI/BOOT/BOOTX64.EFI" -p /boot/grub efi_gop efi_uga $MODS
 else
     say "note: this media has no UEFI modules; the disk boots on BIOS only"
+fi
+
+if [ "$ED" != base ]; then
+    say "Installing the $ED edition from the network (needs a DHCP network)..."
+    for m in dev proc sys; do mkdir -p "$TARGET/$m"; done
+    mount --rbind /dev "$TARGET/dev"; mount -t proc proc "$TARGET/proc"; mount --rbind /sys "$TARGET/sys"
+    cp /etc/resolv.conf "$TARGET/etc/resolv.conf" 2>/dev/null || true
+    if chroot "$TARGET" /bin/sh -c "apk update >/dev/null && apk add --no-cache \$(cat $EDDIR/$ED.apk)"; then
+        # enable the edition's services (runlevel:name lines)
+        while IFS=: read -r lvl svc; do
+            [ -n "$svc" ] || continue
+            mkdir -p "$TARGET/etc/runlevels/$lvl"; ln -sf "/etc/init.d/$svc" "$TARGET/etc/runlevels/$lvl/$svc"
+        done < "$EDDIR/$ED.services"
+    else
+        say "warning: the $ED package set could not be installed (no network?). The base system is installed;"
+        say "         after the first boot run: apk add \$(cat $EDDIR/$ED.apk)"
+    fi
+    rm -f "$TARGET/etc/resolv.conf"
+    umount -R "$TARGET/sys" "$TARGET/dev" "$TARGET/proc" 2>/dev/null || true
 fi
 
 sync

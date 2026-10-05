@@ -1,0 +1,31 @@
+#!/bin/sh
+# lange-update-grub: write /boot/grub/grub.cfg from the kernels in /boot: newest first (default), the
+# previous ones as fallbacks (a kernel that fails to boot never leaves the machine unbootable).
+# Root device, filesystem and consoles are taken from the running system's command line.
+# usage: lange-update-grub [--keep N]    (older kernels beyond N are removed, default 3)
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 2; }
+KEEP=3; [ "$1" = --keep ] && KEEP=$2
+set -- $(ls /boot/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V -r)
+[ $# -gt 0 ] || { echo "no kernels in /boot"; exit 1; }
+ROOT=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^root=//p'); FS=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^rootfstype=//p')
+CONS=$(tr ' ' '\n' < /proc/cmdline | grep '^console=' | tr '\n' ' ')
+[ -n "$ROOT" ] || { echo "cannot read root= from /proc/cmdline"; exit 1; }
+OPTS="root=$ROOT ${FS:+rootfstype=$FS }rw ${CONS:-console=tty0 }init=/bin/busybox init"
+T=$(mktemp /boot/grub/grub.cfg.XXXXXX) || exit 1
+{
+    echo 'serial --unit=0 --speed=115200'
+    echo 'terminal_input serial console'
+    echo 'terminal_output serial console'
+    echo 'set default=0'
+    echo 'set timeout=3'
+    n=0
+    for v in "$@"; do
+        n=$((n + 1)); [ $n -gt $KEEP ] && break
+        title="LangeOS $v"; [ $n -gt 1 ] && title="$title (previous)"
+        printf 'menuentry "%s" {\n    linux /boot/vmlinuz-%s %s\n}\n' "$title" "$v" "$OPTS"
+    done
+} > "$T"
+chmod 644 "$T"; mv "$T" /boot/grub/grub.cfg
+# prune kernels (and their modules) beyond KEEP
+n=0; for v in "$@"; do n=$((n + 1)); [ $n -le $KEEP ] && continue; rm -f /boot/vmlinuz-$v /boot/System.map-$v /boot/config-$v; rm -rf /lib/modules/$v; done
+echo "boot menu: $(echo "$@" | cut -d' ' -f1-$KEEP)"

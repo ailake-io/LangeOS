@@ -1,6 +1,7 @@
 # Wayland desktop, light: labwc + foot, Mesa, seatd/eudev (no systemd). kind = qcow2.
 kind = "qcow2"
+include = ["basics"]
 packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "alpine-keys", "zlib", "lang", "libcap", "openrc", "base-system", "doas", "grub", "linux-kernel-ui", "desktop-session"]
 apk = ["iwd", "iwd-openrc", "openresolv", "wireless-regdb", "linux-firmware-intel", "linux-firmware-rtw88", "linux-firmware-rtw89", "linux-firmware-rtlwifi", "linux-firmware-ath10k", "e2fsprogs", "chrony", "chrony-openrc", "nftables", "tzdata", "labwc", "foot", "seatd", "seatd-openrc", "eudev", "eudev-openrc", "dbus", "dbus-openrc", "libinput", "xkeyboard-config", "font-dejavu", "yambar", "fuzzel", "swaybg", "wl-clipboard", "grim", "slurp", "wlr-randr", "doas"]
 max_mb = 600
-services = ["default:iwd", "default:chronyd", "default:lange-firewall"]
+services = ["sysinit:udev", "sysinit:udev-trigger", "default:dbus", "default:seatd", "default:iwd", "default:chronyd", "default:lange-firewall"]

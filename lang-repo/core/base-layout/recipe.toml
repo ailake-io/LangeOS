@@ -50,7 +50,7 @@ start() {
     # zram swap is cheap: swap eagerly
     [ -e /sys/block/zram0/disksize ] && sysctl -q vm.swappiness=100
     mkdir -p /etc/lang
-    [ -e /etc/lang/lang.toml ] || printf '[build]\njobs = %s\n' "$cpus" > /etc/lang/lang.toml
+    grep -q '^\[build\]' /etc/lang/lang.toml 2>/dev/null || printf '\n[build]\njobs = %s\n' "$cpus" >> /etc/lang/lang.toml
 }
 EOF
 chmod +x $DESTDIR/etc/init.d/lange-tune; install -d $DESTDIR/etc/runlevels/boot; ln -s /etc/init.d/lange-tune $DESTDIR/etc/runlevels/boot/lange-tune''',

@@ -33,13 +33,16 @@ steps = [
     # no kexec/hibernation, vsyscall off, unprivileged BPF off. Performance: BBR + fq, zstd-compressed
     # image when the host has zstd (smaller, fast to unpack).
     "scripts/config --enable RANDOMIZE_BASE --enable RANDOMIZE_MEMORY --enable STRICT_KERNEL_RWX --enable STRICT_MODULE_RWX --enable HARDENED_USERCOPY --enable FORTIFY_SOURCE --enable INIT_ON_ALLOC_DEFAULT_ON --enable SLAB_FREELIST_RANDOM --enable SLAB_FREELIST_HARDENED --enable SHUFFLE_PAGE_ALLOCATOR --enable VMAP_STACK --enable STACKPROTECTOR_STRONG --enable SECURITY --enable SECURITY_YAMA --enable SECURITY_DMESG_RESTRICT --enable BPF_UNPRIV_DEFAULT_OFF --enable STRICT_DEVMEM --enable IO_STRICT_DEVMEM --disable DEVMEM --disable DEVKMEM --disable KEXEC --disable KEXEC_FILE --disable HIBERNATION --disable LEGACY_VSYSCALL_XONLY --enable LEGACY_VSYSCALL_NONE --disable MODIFY_LDT_SYSCALL --disable COMPAT_BRK --disable PROC_KCORE --disable X86_MSR --enable TCP_CONG_BBR --enable NET_SCH_FQ --enable NETFILTER --enable NF_TABLES --enable NF_TABLES_INET --enable NFT_CT --enable NFT_LIMIT",
+    # Filesystems of a normal distro: root-capable ones built in (no initramfs), the rest as modules
+    # that the kernel loads on demand when mounting (request_module, no udev needed).
+    "scripts/config --enable BTRFS_FS --enable XFS_FS --enable F2FS_FS --enable F2FS_FS_COMPRESSION --enable F2FS_FS_ZSTD --enable F2FS_FS_LZ4 --enable CRYPTO_ZSTD --enable CRYPTO_LZ4 --enable EXT4_FS_POSIX_ACL --enable EXT4_FS_SECURITY --enable BTRFS_FS_POSIX_ACL --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR --enable FS_POSIX_ACL --enable NLS_UTF8 --enable NLS_CODEPAGE_437 --enable NLS_ISO8859_1 --enable ISO9660_FS --enable JOLIET --enable ZISOFS --enable UDF_FS --module NTFS3_FS --module EXFAT_FS --module FUSE_FS --module OVERLAY_FS --module SQUASHFS --enable SQUASHFS_ZSTD --enable SQUASHFS_XZ --module NFS_FS --module NFS_V4 --module CIFS --module AUTOFS_FS --enable DNOTIFY --enable INOTIFY_USER --enable FANOTIFY",
     "command -v zstd >/dev/null && scripts/config --enable KERNEL_ZSTD || true",
     "[ -z \"$FEATURE_FLAGS\" ] || scripts/config $FEATURE_FLAGS",
     "make olddefconfig",
     # objtool (forced by static calls) needs libelf headers: host prerequisite (libelf-dev)
     "make -j${JOBS:-4} bzImage modules",
-    "install -D arch/x86/boot/bzImage $DESTDIR/boot/vmlinuz-langeos-ui",
+    "install -D arch/x86/boot/bzImage $DESTDIR/boot/vmlinuz-$(make -s kernelrelease)",
     "PATH=\"/usr/sbin:/sbin:$PATH\" make modules_install INSTALL_MOD_PATH=$DESTDIR",
-    "install -D System.map $DESTDIR/boot/System.map-langeos-ui",
-    "install -D .config $DESTDIR/boot/config-langeos-ui",
+    "install -D System.map $DESTDIR/boot/System.map-$(make -s kernelrelease)",
+    "install -D .config $DESTDIR/boot/config-$(make -s kernelrelease)",
 ]

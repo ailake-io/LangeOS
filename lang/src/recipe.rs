@@ -3,6 +3,10 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+fn one() -> u32 {
+    1
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Recipe {
     pub package: Package,
@@ -18,6 +22,9 @@ pub struct Recipe {
 pub struct Package {
     pub name: String,
     pub version: String,
+    /// Rebuild counter for the same upstream version (hardening/recipe changes): bump it to ship an update.
+    #[serde(default = "one")]
+    pub release: u32,
     pub description: String,
     pub license: String,
     /// apk dependency names (e.g. "so:libc.musl-x86_64.so.1") this package satisfies;

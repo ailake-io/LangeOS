@@ -1,4 +1,5 @@
 # ISO live (rootfs em initramfs) + instalador em disco: `doas lange-install` (GPT, BIOS+UEFI)
 packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "alpine-keys", "zlib", "lang", "libcap", "openrc", "base-system", "doas", "grub", "linux-kernel"]
-max_mb = 500
-apk = ["sgdisk", "e2fsprogs", "dosfstools", "blkid"]
+max_mb = 60
+apk = ["sgdisk", "e2fsprogs", "xfsprogs", "btrfs-progs", "f2fs-tools", "dosfstools", "blkid"]
+editions = ["server"]

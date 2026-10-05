@@ -2,6 +2,7 @@
 # Use with: lang image build --target server --ssh-key ~/.ssh/id_ed25519.pub
 # (docker and wsl are the same system without kernel/init, for containers and WSL.)
 kind = "qcow2"
+include = ["basics"]
 disk_mb = 2048
 max_mb = 400
 packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "alpine-keys", "zlib", "lang", "libcap", "openrc", "base-system", "doas", "grub", "linux-kernel"]

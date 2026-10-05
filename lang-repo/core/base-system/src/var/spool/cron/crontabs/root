@@ -1,0 +1,2 @@
+# daily: refresh the update index so the login banner can announce security updates
+17 4 * * * /usr/sbin/lange-update --sync-only

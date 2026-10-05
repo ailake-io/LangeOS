@@ -1,4 +1,5 @@
 mod apkdb;
+mod binpkg;
 mod builder;
 mod config;
 mod doctor;
@@ -10,6 +11,8 @@ mod index;
 mod recipe;
 mod resolver;
 mod sandbox;
+mod update;
+mod version;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -56,8 +59,51 @@ enum Commands {
     Info { name: String },
     /// List installed packages
     List,
-    /// Update the recipe repository (stub: local repos only for now) and verify its signed INDEX
+    /// Fetch and verify the signed update index (binary repository); without [update] url: verify the local recipe INDEX
     Sync,
+    /// List and install updates of installed packages (you choose what: names, --only, --except, --security, --all)
+    Upgrade {
+        /// Packages to upgrade (default: ask)
+        names: Vec<String>,
+        #[arg(long, value_delimiter = ',')]
+        only: Vec<String>,
+        #[arg(long, value_delimiter = ',')]
+        except: Vec<String>,
+        /// Only updates marked as security fixes
+        #[arg(long)]
+        security: bool,
+        /// Every available update except held packages
+        #[arg(long)]
+        all: bool,
+        /// Only list what is available
+        #[arg(long)]
+        check: bool,
+    },
+    /// Reinstall the copy of a package saved before its last upgrade
+    Rollback { name: String },
+    /// Keep a package at its current version during upgrades (--release to undo)
+    Hold {
+        name: String,
+        #[arg(long)]
+        release: bool,
+    },
+    /// Pack an installed package into a binary .lang file
+    Pack {
+        name: String,
+        #[arg(long, default_value = ".")]
+        out: PathBuf,
+    },
+    /// Build the INDEX of a binary repository directory (pkgs/*.lang); sign it with minisign afterwards
+    RepoIndex {
+        dir: PathBuf,
+        #[arg(long)]
+        serial: u64,
+        #[arg(long, default_value_t = 30)]
+        expires_days: u64,
+        /// Packages whose update is a security fix
+        #[arg(long, value_delimiter = ',')]
+        security: Vec<String>,
+    },
     /// Build deployment images from installed packages (docker, wsl, qcow2)
     Image {
         #[command(subcommand)]
@@ -118,10 +164,28 @@ fn main() -> Result<()> {
         Commands::Info { name } => cmd_info(root, &repo, &name),
         Commands::List => cmd_list(root),
         Commands::Sync => {
-            if index::verify(root, &repo)? {
-                println!("sync: INDEX signature OK");
+            if config::Config::load(root)?.update.url.is_some() {
+                update::sync(root).map(|_| ())
+            } else {
+                if index::verify(root, &repo)? {
+                    println!("sync: INDEX signature OK");
+                }
+                cmd_sync(&repo)
             }
-            cmd_sync(&repo)
+        }
+        Commands::Upgrade { names, only, except, security, all, check } => {
+            update::upgrade(root, &update::Selection { names, only, except, security, all, check })
+        }
+        Commands::Rollback { name } => update::rollback(root, &name),
+        Commands::Hold { name, release } => update::hold(root, &name, !release),
+        Commands::Pack { name, out } => {
+            let f = binpkg::pack(root, &name, &out)?;
+            println!("{}", f.display());
+            Ok(())
+        }
+        Commands::RepoIndex { dir, serial, expires_days, security } => {
+            print!("{}", update::build_repo_index(&dir, serial, expires_days, &security)?);
+            Ok(())
         }
         Commands::Image { action: ImageCmd::Build { target, out, images, user, password_hash, ssh_key, hostname, lang_bin } } => {
             let images = images.unwrap_or_else(|| repo.join("../images"));
@@ -217,6 +281,7 @@ fn cmd_install(
         let meta = db::Meta {
             name: pkg.name.clone(),
             version: pkg.version.clone(),
+            release: pkg.release,
             installed_at: db::now_unix(),
             features: resolved.enabled,
             dependencies: node.deps.clone(),
@@ -237,7 +302,7 @@ fn cmd_install(
 /// Three passes — dirs, then files, then symlinks — because the root may
 /// contain symlinks to directories (merged-usr `lib -> usr/lib`): a staging
 /// dir must merge through it, and symlink parents must exist first.
-fn install_staging(root: &Path, staging: &Path) -> Result<Vec<db::FileEntry>> {
+pub(crate) fn install_staging(root: &Path, staging: &Path) -> Result<Vec<db::FileEntry>> {
     let mut items = Vec::new();
     collect_staging(staging, staging, &mut items)?;
 
@@ -289,10 +354,15 @@ fn install_staging(root: &Path, staging: &Path) -> Result<Vec<db::FileEntry>> {
                 std::fs::remove_file(&dest)
                     .with_context(|| format!("replacing symlink {}", dest.display()))?;
             }
-            std::fs::copy(&src, &dest)
-                .with_context(|| format!("copy {} -> {}", src.display(), dest.display()))?;
+            // write beside the target and rename over it: atomic, and a running executable
+            // (lang itself, busybox, init) is replaced instead of failing with "text file busy"
+            let tmp = dest.with_file_name(format!(".{}.lang-tmp", dest.file_name().unwrap().to_string_lossy()));
+            std::fs::copy(&src, &tmp)
+                .with_context(|| format!("copy {} -> {}", src.display(), tmp.display()))?;
             // fs::copy sets the mode before writing and a write clears setuid/setgid: reapply it
-            std::fs::set_permissions(&dest, std::fs::metadata(&src)?.permissions())?;
+            std::fs::set_permissions(&tmp, std::fs::metadata(&src)?.permissions())?;
+            std::fs::rename(&tmp, &dest)
+                .with_context(|| format!("install {}", dest.display()))?;
             files.push(db::FileEntry {
                 path: format!("/{}", rel.to_string_lossy()),
                 kind: db::FileKind::File {

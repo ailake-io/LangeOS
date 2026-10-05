@@ -46,8 +46,6 @@ start() {
 }
 EOS
 chmod +x $DESTDIR/etc/init.d/udev $DESTDIR/etc/init.d/udev-trigger''',
-    "ln -s /etc/init.d/udev $DESTDIR/etc/runlevels/sysinit/udev && ln -s /etc/init.d/udev-trigger $DESTDIR/etc/runlevels/sysinit/udev-trigger",
-    "ln -s /etc/init.d/dbus $DESTDIR/etc/runlevels/default/dbus && ln -s /etc/init.d/seatd $DESTDIR/etc/runlevels/default/seatd",
 
     # --- labwc (compositor) and panel/launcher defaults, under /etc/xdg so users can override in ~/.config ---
     "install -d $DESTDIR/etc/xdg/labwc $DESTDIR/etc/xdg/yambar $DESTDIR/etc/doas.d",

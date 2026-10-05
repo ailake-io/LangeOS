@@ -6,7 +6,7 @@ license = "MIT"
 
 [source]
 url = "base-system-0.1.tar.gz"
-sha256 = "fe189c6fed8af43d082b73fc35966d0cb8e0685d6f79e88a361483b37edf61ec"
+sha256 = "f9f44313626304793f3282163161314a7a0980a937baf76b4e054c0e541f7475"
 
 [dependencies]
 run = ["base-layout", "busybox", "openrc"]

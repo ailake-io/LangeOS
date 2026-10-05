@@ -1,0 +1,5 @@
+# lang configuration. [build] jobs is filled in at first boot (lange-tune).
+[update]
+# The binary update repository. Set the one you trust, then run: doas lang sync
+# (the index must be signed by the key in /etc/lang/repo.pub; see UPDATES.md)
+# url = "https://updates.example.org/langeos/stable"

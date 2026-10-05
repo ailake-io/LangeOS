@@ -1,0 +1,47 @@
+#!/bin/sh
+# lange-update: check for updates, let you choose what to install, install it, refresh the boot menu.
+#   lange-update                 interactive: lang packages (you pick), then Alpine (apk) packages
+#   lange-update --check         only report (exit 2 = SECURITY updates pending, 1 = other updates, 0 = none)
+#   lange-update --sync-only     refresh the update index (used by the daily cron job)
+#   lange-update --security      install only the security updates, no questions
+#   lange-update [lang upgrade options]   e.g. lange-update zlib openssl   |  --all  |  --except lang
+[ "$(id -u)" = 0 ] || { echo "run as root: doas lange-update"; exit 2; }
+URL=$(sed -n 's/^[[:space:]]*url[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' /etc/lang/lang.toml 2>/dev/null | head -n1)
+red() { printf '\033[1;31m%s\033[0m\n' "$*"; }
+
+case "$1" in
+    --sync-only) [ -n "$URL" ] || exit 0; lang sync >/dev/null 2>&1; exit 0 ;;
+    --check)
+        [ -n "$URL" ] && lang sync >/dev/null 2>&1
+        [ -n "$URL" ] && { lang upgrade --check; rc=$?; } || rc=0
+        n=$(apk list -u 2>/dev/null | wc -l)
+        [ "$n" -gt 0 ] && echo "$n Alpine (apk) package update(s) available: lange-update"
+        exit $rc ;;
+esac
+
+if [ -n "$URL" ]; then
+    lang sync || { echo "could not reach the update repository (continuing with the last known index)"; }
+    lang upgrade "$@"
+else
+    echo "No update repository configured: set [update] url in /etc/lang/lang.toml to enable lang updates."
+fi
+
+# Alpine packages (apk): same freedom to choose
+if [ "$1" != "--security" ]; then
+    apk update >/dev/null 2>&1
+    list=$(apk list -u 2>/dev/null)
+    if [ -n "$list" ]; then
+        echo; echo "Alpine (apk) updates:"; echo "$list" | sed 's/^/  /'
+        printf 'Install [a]ll, [n]one, or package names separated by spaces [n]: '; read -r ans
+        case "$ans" in
+            a|all) apk upgrade ;;
+            ''|n|none) ;;
+            *) apk add -u $ans ;;
+        esac
+    fi
+fi
+
+# the boot menu must offer the newest kernel (and keep the previous one as a fallback)
+lange-update-grub >/dev/null 2>&1
+if [ -e /run/reboot-required ]; then red "A new kernel was installed: reboot to use it (the previous kernel stays in the boot menu)."; fi
+exit 0

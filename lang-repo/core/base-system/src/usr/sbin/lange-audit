@@ -1,0 +1,53 @@
+#!/bin/sh
+# lange-audit: checks the security baseline of this installation (see RELEASE.md). Run as root.
+# Exit status 0 = every check passed. Allowed exceptions live in /etc/lange/audit.conf.
+[ "$(id -u)" = 0 ] || { echo "run as root: doas lange-audit"; exit 2; }
+ALLOWED_SETUID="/usr/bin/doas /usr/libexec/dbus-daemon-launch-helper"
+ALLOWED_PORTS="22"
+[ -r /etc/lange/audit.conf ] && . /etc/lange/audit.conf
+
+fail=0
+ok()   { printf '  ok    %s\n' "$1"; }
+bad()  { printf '  FAIL  %s\n' "$1"; fail=$((fail + 1)); }
+warn() { printf '  warn  %s\n' "$1"; }
+
+echo "Accounts"
+case "$(awk -F: '$1=="root"{print $2}' /etc/shadow)" in '!'*|'*'*) ok "root is locked" ;; *) bad "root has a usable password" ;; esac
+e=$(awk -F: '$2==""{print $1}' /etc/shadow | tr '\n' ' ');   [ -z "$e" ] && ok "no empty passwords" || bad "empty password: $e"
+u=$(awk -F: '$3==0 && $1!="root"{print $1}' /etc/passwd | tr '\n' ' '); [ -z "$u" ] && ok "only root has uid 0" || bad "extra uid 0: $u"
+m=$(stat -c %a /etc/shadow); [ "$m" = 600 ] && ok "/etc/shadow is 0600" || bad "/etc/shadow mode is $m"
+m=$(stat -c %a /root);       [ "$m" = 700 ] && ok "/root is 0700" || bad "/root mode is $m"
+
+echo "Network"
+if command -v nft >/dev/null; then
+    nft list chain inet filter input 2>/dev/null | grep -q 'policy drop' && ok "firewall: inbound policy is drop" || bad "firewall: no deny-by-default inbound policy"
+else
+    warn "nft not installed: firewall not checked"
+fi
+# listeners bound to every address must be in ALLOWED_PORTS; loopback-only ones are fine
+extra=$(netstat -tuln 2>/dev/null | awk -v allowed=" $ALLOWED_PORTS " '
+    $1 ~ /^(tcp|udp)/ && ($6=="LISTEN" || $1 ~ /^udp/) {
+        n=split($4, a, ":"); port=a[n]; addr=substr($4, 1, length($4)-length(port)-1)
+        if (addr=="0.0.0.0" || addr=="" || addr=="::" || addr=="*") if (index(allowed, " " port " ")==0) print $1 "/" port }')
+[ -z "$extra" ] && ok "no unexpected listeners on all interfaces (allowed: $ALLOWED_PORTS)" || bad "unexpected listeners: $(echo $extra)"
+
+echo "Kernel"
+chk() {
+    f=/proc/sys/$(echo "$1" | tr . /)
+    [ -e "$f" ] || { ok "$1 not built into this kernel (nothing to harden)"; return; }
+    v=$(cat "$f"); [ "$v" = "$2" ] && ok "$1 = $2" || bad "$1 is '$v', expected $2"
+}
+chk kernel.kptr_restrict 2; chk kernel.dmesg_restrict 1; chk kernel.unprivileged_bpf_disabled 1
+chk fs.protected_symlinks 1; chk fs.protected_hardlinks 1; chk net.ipv4.tcp_syncookies 1; chk kernel.randomize_va_space 2
+[ -e /proc/sys/kernel/yama/ptrace_scope ] && chk kernel.yama.ptrace_scope 1
+
+echo "Filesystem"
+su=$(find / -xdev -perm -4000 -type f 2>/dev/null); bad_su=
+for f in $su; do case " $ALLOWED_SETUID " in *" $f "*) ;; *) bad_su="$bad_su $f" ;; esac; done
+[ -z "$bad_su" ] && ok "setuid files limited to: $ALLOWED_SETUID" || bad "unexpected setuid files:$bad_su"
+ww=$(find / -xdev -type d -perm -0002 ! -perm -1000 2>/dev/null | head -5 | tr '\n' ' ')
+[ -z "$ww" ] && ok "no world-writable directory without the sticky bit" || bad "world-writable without sticky: $ww"
+
+echo
+if [ "$fail" = 0 ]; then echo "lange-audit: all checks passed"; else echo "lange-audit: $fail check(s) failed"; fi
+[ "$fail" = 0 ]

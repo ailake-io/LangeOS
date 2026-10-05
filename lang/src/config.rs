@@ -12,6 +12,14 @@ pub struct Config {
     pub build: Build,
     #[serde(default)]
     pub features: Features,
+    #[serde(default)]
+    pub update: Update,
+}
+
+/// `[update] url = "https://…"`: the binary repository `lang sync` / `lang upgrade` use.
+#[derive(Debug, Default, Deserialize)]
+pub struct Update {
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
