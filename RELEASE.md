@@ -16,7 +16,7 @@ performance e tamanho. O que não está abaixo em "Entra" fica para depois da 1.
 | Segurança | hardening de kernel/sysctl, firewall deny-by-default, SSH só por chave, builds em sandbox, índice assinado, `lange-audit` | `lange-audit` pronto |
 | Atualizações | repositório assinado + pacotes binários + `lang upgrade` (o usuário escolhe; **segurança sempre destacada**) + `lange-update`; ver `UPDATES.md` | cliente pronto e testado; falta hospedar o repositório |
 | **Cargas de trabalho** | `lange-stack`: dados (PostgreSQL, Valkey…), ciência de dados, IA (CPU nativo, llama.cpp compilado, PyTorch/TF via contêiner glibc), blockchain (Bitcoin, Geth, IPFS), contêineres (Podman/Docker/k3s); ver `STACKS.md` | em teste |
-| Personalização | desktop em texto simples (temas, programas, atalhos), visual próprio LangeOS (verde-azulado escuro) | em andamento |
+| Personalização | desktop em texto simples (temas, programas, atalhos), visual próprio LangeOS (verde-azulado escuro) | pronto (VM): temas lange, midnight e paper, painel e launcher verificados |
 | Raspberry Pi | imagem aarch64 (beta: só testada em QEMU) | beta |
 
 **Princípio:** a ISO traz só o necessário para instalar; tudo o mais (edições, bancos, IA, contêineres) é
