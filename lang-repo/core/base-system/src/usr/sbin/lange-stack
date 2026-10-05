@@ -11,6 +11,7 @@
 #   lange-stack status                    installed stacks and their services
 STACKS="/usr/share/lange/stacks /etc/lange/stacks.d"
 STATE=/var/lib/lange/stacks
+EDITIONS=/usr/share/lange/editions   # edition package lists embedded at image build (server, desktop, gaming)
 red()  { printf '\033[1;31m%s\033[0m\n' "$*"; }
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 die()  { echo "lange-stack: $*" >&2; exit 1; }
@@ -25,12 +26,32 @@ login_user() { echo "${DOAS_USER:-${SUDO_USER:-}}"; }
 
 find_stack() { for d in $STACKS; do [ -r "$d/$1.stack" ] && { echo "$d/$1.stack"; return 0; }; done; return 1; }
 load() {
-    f=$(find_stack "$1") || die "no stack named '$1' (lange-stack list)"
-    unset DESCRIPTION CATEGORY APK SERVICES INCLUDES SIZE_HINT NOTES PORTS; unset -f post 2>/dev/null
-    . "$f"
+    unset DESCRIPTION CATEGORY APK SERVICES INCLUDES SIZE_HINT NOTES PORTS LANG_PKGS; unset -f post 2>/dev/null
+    if f=$(find_stack "$1"); then . "$f"; return 0; fi
+    if [ -r "$EDITIONS/$1.apk" ]; then   # an edition (server / desktop / gaming) is a stack too
+        CATEGORY=edition
+        APK=$(tr '\n' ' ' < "$EDITIONS/$1.apk")
+        SERVICES=$(tr '\n' ' ' < "$EDITIONS/$1.services" 2>/dev/null)
+        LANG_PKGS=$(tr '\n' ' ' < "$EDITIONS/$1.lang" 2>/dev/null)
+        case "$1" in
+            server) DESCRIPTION="Server edition: SSH, time sync, firewall, the everyday tools of a normal distribution"; SIZE_HINT="~150 MB"
+                    NOTES="Terminal only. SSH accepts keys only if you provisioned one; set up your account at first boot." ;;
+            desktop) DESCRIPTION="Desktop edition: light Wayland session (labwc, panel, launcher), Wi-Fi, everyday tools"; SIZE_HINT="~700 MB"
+                    NOTES="Needs the graphical kernel: it is fetched with 'lang get' (an update repository must be configured:
+[update] url in /etc/lang/lang.toml). Reboot, log in on tty1: the session starts. Customize: lange-theme, /usr/share/doc/lange-desktop/README." ;;
+            gaming) DESCRIPTION="Gaming edition: desktop + Mesa/Vulkan, PipeWire, SDL2, RetroArch, Flatpak"; SIZE_HINT="~2 GB"
+                    NOTES="Needs the graphical kernel (see desktop). Steam/Proton run through Flatpak or the glibc container." ;;
+            *) DESCRIPTION="Edition $1" ;;
+        esac
+        return 0
+    fi
+    die "no stack named '$1' (lange-stack list)"
 }
 installed() { [ -e "$STATE/$1" ]; }
-all_names() { for d in $STACKS; do [ -d "$d" ] && for f in "$d"/*.stack; do [ -e "$f" ] && basename "$f" .stack; done; done | sort -u; }
+all_names() {
+    { for d in $STACKS; do [ -d "$d" ] && for f in "$d"/*.stack; do [ -e "$f" ] && basename "$f" .stack; done; done
+      for f in "$EDITIONS"/*.apk; do [ -e "$f" ] && basename "$f" .apk; done; } | sort -u
+}
 # NAME plus the stacks it includes, dependencies first, no duplicates
 expand() {
     local n inc   # recursive: the loop variable must not be shared with the nested call
@@ -46,7 +67,7 @@ cmd_list() {
 cmd_info() {
     load "$1"; bold "$1: $DESCRIPTION"
     [ -n "$INCLUDES" ] && echo "includes:   $INCLUDES"
-    echo "packages:   ${APK:-(none)}"; echo "services:   ${SERVICES:-(none)}"
+    echo "packages:   ${APK:-(none)}"; [ -n "$LANG_PKGS" ] && echo "lang pkgs:  $LANG_PKGS   (binary packages from the update repository)"; echo "services:   ${SERVICES:-(none)}"
     echo "ports:      ${PORTS:-none opened (services listen on localhost; use --open to publish)}"
     echo "size:       ${SIZE_HINT:-?}"; [ -n "$NOTES" ] && { echo; echo "$NOTES"; }
 }
@@ -64,6 +85,13 @@ cmd_install() {
     for n in $list; do
         load "$n"; bold "== $n"
         [ -n "$APK" ] && { apk add --no-cache $APK || die "apk could not install: $APK"; }
+        if [ -n "$LANG_PKGS" ]; then
+            todo=; for p in $LANG_PKGS; do lang list 2>/dev/null | grep -q "^$p-[0-9]" || todo="$todo $p"; done
+            if [ -n "$todo" ]; then
+                lang get $todo || die "could not fetch$todo from the update repository (set [update] url in /etc/lang/lang.toml and run: lang sync)"
+                case "$todo" in *linux-kernel*) lange-update-grub >/dev/null 2>&1; red "A new kernel was installed: reboot to use it." ;; esac
+            fi
+        fi
         for s in $SERVICES; do enable_svc "$s"; done
         if command -v post >/dev/null 2>&1 || type post >/dev/null 2>&1; then post || echo "warning: the post-install step of $n reported a problem"; fi
         mkdir -p "$STATE"; echo "$(date +%F)" > "$STATE/$n"

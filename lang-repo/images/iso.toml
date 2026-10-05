@@ -2,4 +2,4 @@
 packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "alpine-keys", "zlib", "lang", "libcap", "openrc", "base-system", "doas", "grub", "linux-kernel"]
 max_mb = 60
 apk = ["sgdisk", "e2fsprogs", "xfsprogs", "btrfs-progs", "f2fs-tools", "dosfstools", "blkid"]
-editions = ["server"]
+editions = ["server", "desktop", "gaming"]

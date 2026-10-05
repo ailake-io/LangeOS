@@ -97,6 +97,8 @@ enum Commands {
         #[arg(long)]
         check: bool,
     },
+    /// Install packages from the signed binary repository (e.g. the graphical kernel, an edition's session)
+    Get { names: Vec<String> },
     /// Reinstall the copy of a package saved before its last upgrade
     Rollback { name: String },
     /// Keep a package at its current version during upgrades (--release to undo)
@@ -198,6 +200,7 @@ fn main() -> Result<()> {
         Commands::Upgrade { names, only, except, security, all, check } => {
             update::upgrade(root, &update::Selection { names, only, except, security, all, check })
         }
+        Commands::Get { names } => update::get(root, &names),
         Commands::Rollback { name } => update::rollback(root, &name),
         Commands::Hold { name, release } => update::hold(root, &name, !release),
         Commands::Pack { name, out } => {

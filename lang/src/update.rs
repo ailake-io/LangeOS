@@ -151,7 +151,8 @@ fn repo_url(root: &Path) -> Result<String> {
 }
 
 fn verify_sig(root: &Path, data: &[u8], sig: &str) -> Result<()> {
-    let key = root.join("etc/lang/repo.pub");
+    // a separate key from /etc/lang/repo.pub (which verifies a *source* recipe repository): updates are trusted on their own
+    let key = root.join("etc/lang/update.pub");
     let pk = PublicKey::from_file(&key).map_err(|e| anyhow::anyhow!("no usable trusted key {}: {e}", key.display()))?;
     let sig = Signature::decode(sig).map_err(|e| anyhow::anyhow!("bad INDEX.minisig: {e}"))?;
     pk.verify(data, &sig, false).map_err(|e| anyhow::anyhow!("INDEX signature invalid: {e}"))
@@ -381,15 +382,43 @@ fn tmpdir(root: &Path, tag: &str) -> Result<PathBuf> {
 }
 
 fn apply(root: &Path, url: &str, u: &Upgrade) -> Result<()> {
-    let name = &u.installed.name;
     println!("upgrading {}", label(u, std::io::IsTerminal::is_terminal(&std::io::stdout())));
-    // download + verify against the signed index (streamed: memory use does not depend on the package size)
-    let pkgfile = tmpdir(root, &format!("dl-{name}"))?.join(&u.new.file);
-    let n = download(&format!("{url}/pkgs/{}", u.new.file), &pkgfile, u.new.size)?;
-    ensure!(n == u.new.size, "{}: size differs from the index", u.new.file);
-    ensure!(fetch::sha256_file(&pkgfile)? == u.new.sha256, "{}: sha256 differs from the signed index", u.new.file);
-    install_package(root, &pkgfile, Some(u))?;
+    fetch_and_install(root, url, &u.new)
+}
+
+/// Download `pkg` from the repository, verify it against the signed index entry, and install it.
+fn fetch_and_install(root: &Path, url: &str, pkg: &IndexPkg) -> Result<()> {
+    // streamed to a file: memory use does not depend on the package size
+    let pkgfile = tmpdir(root, &format!("dl-{}", pkg.name))?.join(&pkg.file);
+    let n = download(&format!("{url}/pkgs/{}", pkg.file), &pkgfile, pkg.size)?;
+    ensure!(n == pkg.size, "{}: size differs from the index", pkg.file);
+    ensure!(fetch::sha256_file(&pkgfile)? == pkg.sha256, "{}: sha256 differs from the signed index", pkg.file);
+    let expect = Upgrade {
+        installed: db::Meta { name: pkg.name.clone(), version: String::new(), release: 0, installed_at: 0, features: vec![], dependencies: vec![], reason: db::REASON_EXPLICIT.to_string() },
+        new: pkg.clone(),
+        held: false,
+    };
+    install_package(root, &pkgfile, Some(&expect))?;
     let _ = std::fs::remove_dir_all(pkgfile.parent().unwrap());
+    Ok(())
+}
+
+/// `lang get NAME…`: install packages that are not installed yet from the signed binary repository
+/// (the way a minimal system grows later: a graphical kernel, the desktop session, an edition).
+pub fn get(root: &Path, names: &[String]) -> Result<()> {
+    let url = repo_url(root)?;
+    let idx = load_index(root).or_else(|_| sync(root))?;
+    for name in names {
+        if let Some(m) = db::get(root, name)? {
+            println!("{name} is already installed ({}-r{}); use `lang upgrade {name}` to update it", m.meta.version, m.meta.release);
+            continue;
+        }
+        let best = idx.pkgs.iter().filter(|p| &p.name == name && p.arch == binpkg::arch())
+            .max_by(|a, b| version::cmp_release((&a.version, a.release), (&b.version, b.release)))
+            .with_context(|| format!("'{name}' is not in the repository"))?;
+        println!("installing {name} {}-r{}", best.version, best.release);
+        fetch_and_install(root, &url, best)?;
+    }
     Ok(())
 }
 

@@ -3,6 +3,8 @@
 # No gamemode: not packaged in Alpine v3.22.
 kind = "qcow2"
 include = ["basics"]
+editions = ["server", "desktop", "gaming"]
+lang_packages = ["linux-kernel-ui", "desktop-session"]
 disk_mb = 3072
 max_mb = 1800
 packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "alpine-keys", "zlib", "lang", "libcap", "openrc", "base-system", "doas", "grub", "linux-kernel-ui", "desktop-session"]

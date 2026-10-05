@@ -46,7 +46,10 @@ EDDIR=/usr/share/lange/editions
 if [ -z "$ED" ]; then
     set -- $(ls "$EDDIR" 2>/dev/null | sed -n 's/\.apk$//p')
     if [ $# -gt 0 ]; then
-        printf 'Edition to install: base (minimal), %s [%s]: ' "$*" "$1"; read -r ED; ED=${ED:-$1}
+        say ""
+        say "The base system is small. Pick an edition now, or choose base and add whatever you need after the first boot"
+        say "(doas lange-stack list: editions, databases, AI, containers, blockchain)."
+        printf 'Edition: base (minimal), %s [base]: ' "$*"; read -r ED; ED=${ED:-base}
     else ED=base; fi
 fi
 [ "$ED" = base ] || [ -r "$EDDIR/$ED.apk" ] || die "unknown edition '$ED'"
@@ -184,3 +187,4 @@ sync
 umount "$TARGET/boot/efi" "$TARGET"
 say ""
 say "Installed. Remove the install media and reboot: the first boot asks for the administrator account."
+say "Add more later, when you want it:  doas lange-stack list"

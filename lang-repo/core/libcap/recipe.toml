@@ -4,6 +4,8 @@ version = "2.78"
 description = "Linux capabilities library, static build against the rootfs musl"
 license = "BSD-3-Clause OR GPL-2.0-only"
 
+apk_provides = ["so:libcap.so.2", "so:libpsx.so.2"]
+
 [source]
 url = "https://www.kernel.org/pub/linux/libs/security/linux-privs/libcap2/libcap-2.78.tar.xz"
 sha256 = "0d621e562fd932ccf67b9660fb018e468a683d7b827541df27813228c996bb11"

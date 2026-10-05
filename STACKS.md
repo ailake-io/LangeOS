@@ -1,5 +1,15 @@
 # Dados, IA e blockchain: stacks prontos
 
+**A ISO é mínima de propósito** (só o sistema base e as ferramentas de disco do instalador, ~50 MB). Nada de
+banco de dados, Python, desktop ou jogos vem pré-instalado: você instala **depois**, quando quiser, com um
+comando. As próprias edições são stacks:
+
+```
+doas lange-stack install server        # o conjunto básico de servidor
+doas lange-stack install desktop       # sessão gráfica (busca o kernel gráfico via `lang get`)
+doas lange-stack install gaming
+```
+
 `lange-stack` instala o pacote certo, aplica padrões seguros **ajustados à máquina** (RAM/CPU/disco) e diz o
 que fazer a seguir. Cada stack é um arquivo de texto em `/usr/share/lange/stacks/` (os seus em
 `/etc/lange/stacks.d/`): leia, copie, mude.

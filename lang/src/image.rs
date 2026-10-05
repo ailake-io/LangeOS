@@ -29,6 +29,10 @@ struct Manifest {
     /// Edition manifests whose package lists are embedded in the image (for lange-install).
     #[serde(default)]
     editions: Vec<String>,
+    /// lang packages (from the binary repository) an edition adds to a minimal system, e.g. the
+    /// graphical kernel and the desktop session. Embedded for `lange-stack install EDITION`.
+    #[serde(default)]
+    lang_packages: Vec<String>,
     /// OpenRC services to enable, as "<runlevel>:<service>" (e.g. "default:dropbear").
     #[serde(default)]
     services: Vec<String>,
@@ -302,6 +306,7 @@ fn embed_editions(images: &Path, stage: &Path, editions: &[String]) -> Result<()
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join(format!("{ed}.apk")), em.apk.join("\n") + "\n")?;
         std::fs::write(dir.join(format!("{ed}.services")), em.services.join("\n") + "\n")?;
+        std::fs::write(dir.join(format!("{ed}.lang")), em.lang_packages.join("\n") + if em.lang_packages.is_empty() { "" } else { "\n" })?;
     }
     Ok(())
 }

@@ -19,6 +19,10 @@ performance e tamanho. O que não está abaixo em "Entra" fica para depois da 1.
 | Personalização | desktop em texto simples (temas, programas, atalhos), visual violeta inspirado no Gentoo | em andamento |
 | Raspberry Pi | imagem aarch64 (beta: só testada em QEMU) | beta |
 
+**Princípio:** a ISO traz só o necessário para instalar; tudo o mais (edições, bancos, IA, contêineres) é
+instalado depois com `lange-stack`, sem reinstalar o sistema. `lang get` traz pacotes binários do repositório
+assinado (ex.: kernel gráfico) para um sistema que começou mínimo.
+
 ## Orçamentos (verificados no CI e em `lange-audit`)
 
 | Métrica | Orçamento | Hoje |
