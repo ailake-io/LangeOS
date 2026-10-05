@@ -24,9 +24,7 @@ steps = [
     # busybox init hands off to openrc, then spawns gettys (serial + tty1)
     "printf '%s\\n' '::sysinit:/sbin/openrc sysinit' '::wait:/sbin/openrc boot' '::wait:/sbin/openrc default' '::wait:/usr/libexec/lange-consoles' 'tty1::respawn:/usr/libexec/lange-getty 38400 tty1' '::shutdown:/sbin/openrc shutdown' '::ctrlaltdel:/sbin/reboot' > $DESTDIR/etc/inittab",
     "printf '%s\\n' tty1 tty2 tty3 tty4 tty5 tty6 ttyS0 > $DESTDIR/etc/securetty",
-    # networking: BusyBox udhcpc + a minimal lease script, started by an OpenRC service
-    "install -d $DESTDIR/usr/share/udhcpc $DESTDIR/etc/init.d $DESTDIR/etc/runlevels/default",
-    "printf '%s\\n' '#!/bin/sh' 'case \"$1\" in bound|renew)' '  ip addr add $ip/${mask:-24} dev $interface' '  [ -n \"$router\" ] && ip route replace default via ${router%% *}' '  : > /etc/resolv.conf; for d in $dns; do echo \"nameserver $d\" >> /etc/resolv.conf; done;;' 'esac' > $DESTDIR/usr/share/udhcpc/default.script && chmod +x $DESTDIR/usr/share/udhcpc/default.script",
+    "install -d $DESTDIR/etc/init.d $DESTDIR/etc/runlevels/default",
     # empty apk database (spec §3.8: /lib/apk/db is apk's own; lang only reads it)
     "install -d $DESTDIR/usr/lib/apk/db $DESTDIR/usr/lib/apk/exec $DESTDIR/var/cache/apk $DESTDIR/etc/apk/keys && : > $DESTDIR/usr/lib/apk/db/installed && : > $DESTDIR/etc/apk/world",
 

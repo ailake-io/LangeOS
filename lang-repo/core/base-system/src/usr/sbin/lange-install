@@ -104,7 +104,9 @@ menuentry "LangeOS" {
     linux /boot/$K root=PARTUUID=$PARTUUID rw console=tty0 console=ttyS0,115200 init=/bin/busybox init
 }
 EOF
-cat > /tmp/early.cfg <<EOF
+EARLY=$(mktemp)   # private temp file, not a predictable /tmp name
+trap 'rm -f "$EARLY"' EXIT
+cat > "$EARLY" <<EOF
 search --no-floppy --fs-uuid --set=root $ROOTUUID
 set prefix=(\$root)/boot/grub
 EOF
@@ -112,7 +114,7 @@ MODS="part_gpt ext2 fat search search_fs_uuid normal linux boot configfile seria
 # BIOS
 mkdir -p "$TARGET/boot/grub/i386-pc"
 cp "$MEDIA"/boot/grub/i386-pc/*.mod "$MEDIA"/boot/grub/i386-pc/*.lst "$TARGET/boot/grub/i386-pc/"
-grub-mkimage -O i386-pc -d "$MEDIA/boot/grub/i386-pc" -c /tmp/early.cfg -o "$TARGET/boot/grub/i386-pc/core.img" \
+grub-mkimage -O i386-pc -d "$MEDIA/boot/grub/i386-pc" -c "$EARLY" -o "$TARGET/boot/grub/i386-pc/core.img" \
     -p /boot/grub biosdisk $MODS
 cp "$MEDIA/boot/grub/i386-pc/boot.img" "$TARGET/boot/grub/i386-pc/" 2>/dev/null || true
 grub-bios-setup -d "$TARGET/boot/grub/i386-pc" "$DISK" >/dev/null 2>&1 \
@@ -121,7 +123,7 @@ grub-bios-setup -d "$TARGET/boot/grub/i386-pc" "$DISK" >/dev/null 2>&1 \
 if [ -d "$MEDIA/boot/grub/x86_64-efi" ]; then
     mkdir -p "$TARGET/boot/efi/EFI/BOOT" "$TARGET/boot/grub/x86_64-efi"
     cp "$MEDIA"/boot/grub/x86_64-efi/*.mod "$MEDIA"/boot/grub/x86_64-efi/*.lst "$TARGET/boot/grub/x86_64-efi/" 2>/dev/null || true
-    grub-mkimage -O x86_64-efi -d "$MEDIA/boot/grub/x86_64-efi" -c /tmp/early.cfg \
+    grub-mkimage -O x86_64-efi -d "$MEDIA/boot/grub/x86_64-efi" -c "$EARLY" \
         -o "$TARGET/boot/efi/EFI/BOOT/BOOTX64.EFI" -p /boot/grub efi_gop efi_uga $MODS
 else
     say "note: this media has no UEFI modules; the disk boots on BIOS only"

@@ -156,6 +156,22 @@ fn symlink_loops(stage: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// A fresh 0700 directory under the temp dir. `create_dir` fails on an existing path, so a name
+/// pre-created (or symlinked) by another user in a shared /tmp can never be reused.
+fn private_work_dir() -> Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+    for attempt in 0..100u32 {
+        let dir = std::env::temp_dir().join(format!("lang-image-{}-{}-{}", std::process::id(), nanos, attempt));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    bail!("cannot create a private work directory")
+}
+
 /// Our rootfs is merged-usr (/sbin -> usr/bin) but Alpine packages ship e.g. /sbin/udevadm (file)
 /// plus /usr/bin/udevadm (symlink back to it): extracting both leaves a self-referencing link.
 /// Restore the real file from the owning package's .apk.
@@ -338,9 +354,7 @@ fn append_tree<W: std::io::Write>(b: &mut tar::Builder<W>, dir: &Path, rel: &Pat
 pub fn build(root: &Path, images: &Path, target: &str, out: Option<PathBuf>, prov: &Provision, lang_bin: Option<&Path>) -> Result<()> {
     let mpath = images.join(format!("{target}.toml"));
     let m: Manifest = toml::from_str(&std::fs::read_to_string(&mpath).with_context(|| format!("reading {}", mpath.display()))?)?;
-    let work = std::env::temp_dir().join(format!("lang-image-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work)?;
+    let work = private_work_dir()?;
     let stage_dir = work.join("rootfs");
     stage(root, &m.packages, &stage_dir)?;
     reset_apk_db(root, &stage_dir, &m.packages)?;

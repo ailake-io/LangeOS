@@ -1,0 +1,28 @@
+#!/bin/sh
+# udhcpc lease script. Every value comes from the DHCP server, i.e. from the network: nothing is
+# used before it is validated (a hostile server must not be able to inject options or paths).
+is_ipv4() {
+    case "$1" in ''|*[!0-9.]*|.*|*.|*..*) return 1 ;; esac
+    oldifs=$IFS; IFS=.; set -- $1; IFS=$oldifs
+    [ "$#" = 4 ] || return 1
+    for o in "$@"; do [ "$o" -le 255 ] 2>/dev/null || return 1; done
+}
+case "$interface" in ''|*[!A-Za-z0-9._-]*|-*) exit 0 ;; esac
+case "$1" in
+    bound|renew)
+        is_ipv4 "$ip" || exit 0
+        case "${mask:-24}" in ''|*[!0-9]*) exit 0 ;; esac
+        [ "${mask:-24}" -le 32 ] || exit 0
+        ip addr flush dev "$interface" 2>/dev/null
+        ip addr add "$ip/${mask:-24}" dev "$interface"
+        for r in $router; do
+            if is_ipv4 "$r"; then ip route replace default via "$r" dev "$interface"; break; fi
+        done
+        tmp=/etc/resolv.conf.new
+        : > "$tmp"
+        for d in $dns; do is_ipv4 "$d" && echo "nameserver $d" >> "$tmp"; done
+        [ -s "$tmp" ] && mv "$tmp" /etc/resolv.conf || rm -f "$tmp"
+        ;;
+    deconfig) ip addr flush dev "$interface" 2>/dev/null ;;
+esac
+exit 0
