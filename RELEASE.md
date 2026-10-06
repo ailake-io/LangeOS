@@ -21,6 +21,7 @@ performance e tamanho. O que não está abaixo em "Entra" fica para depois da 1.
 | **Secure Boot** | `lange-stack install secureboot` + `lange-secureboot enable`: suas próprias chaves, **UKI assinada** (kernel + initramfs + linha de comando) iniciada direto pelo firmware, *lockdown* do kernel, ESP somente leitura; `tpm-seal` abre o disco cifrado pelo TPM 2.0 | pronto (VM/OVMF + swtpm): bota assinado, recusa imagem adulterada, ignora argumentos injetados, funciona com LUKS; o TPM só libera a chave com o Secure Boot ligado |
 | **Servidor de arquivos** | stacks `samba` (SMB3, assinatura obrigatória, sem convidado) e `nfs` (só NFSv4; precisa do `/etc/services` do sistema) | Samba: pronto (VM); NFS: montou por loopback na VM |
 | **Linguagem Kof** | stack `kof` (compilador no contêiner glibc); programas `--profile freestanding` rodam direto no LangeOS; ver `KOF.md` | pronto (VM) |
+| **Steam (gaming)** | instalada por padrão no perfil gaming (Flatpak do Flathub, runtime com Mesa 32 bits); `lange-gaming-setup` instala no fim da instalação ou no primeiro boot | verificado na VM: instala, aparece no menu e abre até a tela de login; **jogos e GPU real não testados** |
 | Raspberry Pi | imagem aarch64 com **kernel próprio** (`linux-kernel-aarch64`, cross-compilado) | beta: só testada em QEMU, sem hardware real |
 
 **Princípio:** a ISO traz só o necessário para instalar; tudo o mais (edições, bancos, IA, contêineres) é

@@ -1,0 +1,3 @@
+#!/bin/sh
+# `steam` on the command line: the same launcher as the menu entry
+exec lange-steam "$@"

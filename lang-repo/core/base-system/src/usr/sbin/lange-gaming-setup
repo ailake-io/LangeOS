@@ -31,6 +31,8 @@ mkdir -p /etc/local.d; printf '#!/bin/sh\nmodprobe uinput 2>/dev/null\n' > /etc/
     flatpak install --system --noninteractive -y flathub "$APP" || exit 1
 } >> "$LOG" 2>&1
 if flatpak info --system "$APP" >/dev/null 2>&1; then
+    # Steam checks the host's udev rules for controllers (steam-devices) from inside its sandbox: let it read them
+    flatpak override --system --filesystem=host-os:ro "$APP" >> "$LOG" 2>&1
     touch "$DONE"; rm -f "$PENDING"
     echo "Steam installed (Flathub, $APP)"
 else

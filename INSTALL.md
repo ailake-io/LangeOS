@@ -63,7 +63,11 @@ O assistente de primeiro boot roda de novo no sistema instalado (a conta do live
 administrador. Depois:
 
 - **server**: login no terminal; SSH só por chave (`dropbear`), firewall bloqueando tudo que entra, exceto SSH.
-- **desktop/gaming**: faça login no **tty1**; a sessão gráfica (labwc) abre sozinha. Atalhos:
+- **desktop/gaming**: faça login no **tty1**; a sessão gráfica (labwc) abre sozinha. No **gaming**, a **Steam já vem
+  instalada**: o instalador baixa a Steam do Flathub (Flatpak, cerca de 1,5 GB: é a etapa mais longa da instalação);
+  se não havia rede, o primeiro boot repete a tentativa até conseguir (`lange-gaming-setup --status`). Ela aparece no
+  menu (Games) e abre também com o comando `steam`. A Steam é um programa glibc de 32 bits, por isso roda dentro do
+  seu *runtime* Flatpak; o login e os jogos dependem da sua conta e da sua GPU (no QEMU o vídeo é por software). Atalhos:
   `Super+Enter` terminal, `Super+Espaço` lançador, `Super+Q` fecha janela, `Print` captura de tela.
   Aparência, programas e atalhos são arquivos de texto: `lange-theme list`, `lange-theme set midnight|paper|lange`,
   `lange-theme edit`. Leia `/usr/share/doc/lange-desktop/README`.

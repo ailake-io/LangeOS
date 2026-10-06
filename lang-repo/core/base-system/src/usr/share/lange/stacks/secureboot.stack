@@ -6,6 +6,7 @@ NOTES="UEFI only. Put the firmware in Setup Mode (clear the Secure Boot keys), t
   doas lange-secureboot enable      creates keys, builds + signs one unified kernel image per kernel, enrolls the keys
   doas reboot                        Secure Boot is now on;  doas lange-secureboot status
 Kernel updates rebuild and sign the images automatically (lange-update-grub). Keep /etc/lange/secureboot/ safe.
+Only kernel arguments LangeOS itself writes are signed; your own extras go in /etc/lange/cmdline.extra.
 The kernel, the initramfs and the command line are all inside the signed image. Set a firmware password (it
 decides who can clear the keys) and encrypt the root (lange-install --encrypt).
 With an encrypted root and a TPM 2.0:  doas lange-secureboot tpm-seal   (the disk opens by itself while Secure Boot

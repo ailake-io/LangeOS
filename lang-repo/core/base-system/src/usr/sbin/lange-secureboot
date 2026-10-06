@@ -75,6 +75,22 @@ build_uki() {
     sbsign --key "$D/db.key" --cert "$D/db.crt" --output "$out.new" "$t/uki.efi" >/dev/null 2>&1 || { rm -rf "$t" "$out.new"; die "could not sign the image for $v"; }
     mv "$out.new" "$out"; rm -rf "$t"
 }
+# The command line is signed for good, so it must never come from an unverified source. Only arguments LangeOS
+# itself writes are kept; anything else on the running command line (for instance something typed into the GRUB
+# menu by whoever had the keyboard) is dropped. Your own extra arguments go in /etc/lange/cmdline.extra (a file on
+# the root filesystem, so it is as trusted as root).
+clean_cmdline() {
+    out=""; dropped=""
+    for a in $1; do
+        case "$a" in
+            initrd=*|BOOT_IMAGE=*) ;;
+            root=*|rootfstype=*|rootflags=*|lange.crypt=*|console=*|loglevel=*|rw|ro|quiet|init=/bin/busybox|init) out="$out $a" ;;
+            *) dropped="$dropped $a" ;;
+        esac
+    done
+    [ -z "$dropped" ] || echo "lange-secureboot: NOT signing these kernel arguments (LangeOS did not set them):$dropped" >&2
+    echo $out
+}
 # build the two newest UKIs and point the firmware at them
 publish() {
     need efibootmgr
@@ -84,8 +100,9 @@ publish() {
     [ $# -gt 0 ] || die "no kernels in /boot"
     esp_rw
     mkdir -p "$ESPD"
-    # the command line is read from the running system (when booted from a UKI this is the signed one)
-    base=$(tr ' ' '\n' < /proc/cmdline | grep -v -E '^(initrd=|BOOT_IMAGE=)' | tr '\n' ' ' | sed 's/ *$//')
+    # the command line comes from the running system, filtered (see clean_cmdline)
+    base=$(clean_cmdline "$(cat /proc/cmdline)")
+    [ -r /etc/lange/cmdline.extra ] && base="$base $(tr '\n' ' ' < /etc/lange/cmdline.extra | sed 's/ *$//')"
     src=$(awk '$2=="/boot/efi" {print $1}' /proc/mounts | head -n1); sb=$(basename "$src")
     part=$(cat "/sys/class/block/$sb/partition"); disk=/dev/$(basename "$(readlink -f "/sys/class/block/$sb/..")")
     for e in $(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} LangeOS.*/\1/p'); do efibootmgr -B -b "$e" >/dev/null; done

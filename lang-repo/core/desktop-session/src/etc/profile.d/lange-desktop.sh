@@ -8,6 +8,8 @@ if [ -z "$WAYLAND_DISPLAY" ] && [ "$(tty)" = /dev/tty1 ] && [ "$(id -u)" != 0 ] 
         export XDG_DATA_DIRS="${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share:/usr/share"
         # software (pixman) rendering inside a hypervisor, the GPU renderer (Mesa) on real hardware
         if [ -z "$WLR_RENDERER" ] && grep -q hypervisor /proc/cpuinfo; then export WLR_RENDERER=pixman; fi
+        # a D-Bus session bus for everything in the session (Flatpak and Steam need one; portals use it too)
+        if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-run-session >/dev/null 2>&1; then exec dbus-run-session -- labwc; fi
         exec labwc
     fi
 fi

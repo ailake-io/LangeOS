@@ -76,5 +76,5 @@ INIT
 chmod 755 "$W/init"
 CPIO=cpio; command -v cpio >/dev/null || CPIO="busybox cpio"
 ( cd "$W" && find . | sort | $CPIO -o -H newc 2>/dev/null | gzip -9n ) > "/boot/initramfs-$K.img.new"
-mv "/boot/initramfs-$K.img.new" "/boot/initramfs-$K.img"; chmod 644 "/boot/initramfs-$K.img"
+mv "/boot/initramfs-$K.img.new" "/boot/initramfs-$K.img"; chmod 600 "/boot/initramfs-$K.img"   # it carries the TPM-sealed key blobs: root only
 echo "initramfs: /boot/initramfs-$K.img ($(( $(wc -c < /boot/initramfs-$K.img) / 1024 )) KB)"
