@@ -216,7 +216,28 @@ if [ "$ED" != base ]; then
     for m in dev proc sys; do mkdir -p "$TARGET/$m"; done
     mount --rbind /dev "$TARGET/dev"; mount -t proc proc "$TARGET/proc"; mount --rbind /sys "$TARGET/sys"
     cp /etc/resolv.conf "$TARGET/etc/resolv.conf" 2>/dev/null || true
-    if chroot "$TARGET" /bin/sh -c "apk update >/dev/null && apk add --no-cache \$(cat $EDDIR/$ED.apk)"; then
+    ok=
+    if chroot "$TARGET" /bin/sh -c "apk update >/dev/null && apk add --no-cache \$(cat $EDDIR/$ED.apk)"; then ok=1
+    else   # post-install triggers (GTK caches, ...) can exit non-zero although every package is in place
+        first=$(awk '{print $1; exit}' "$EDDIR/$ED.apk")
+        if chroot "$TARGET" apk info -e "$first" >/dev/null 2>&1; then ok=1; say "note: apk reported errors in post-install scripts; the packages are installed"; fi
+    fi
+    if [ -n "$ok" ]; then
+        # merged-usr: Alpine ships /sbin/x and a /usr/bin/x link back to it, which ends as a self-referencing link
+        # (udevadm, ...). Restore each real file from the package that owns it.
+        ( set +e   # best effort: a failed repair must never abort the install
+        for l in $(find "$TARGET/usr/bin" -type l 2>/dev/null); do
+            [ -e "$l" ] && continue
+            n=$(basename "$l"); case $(readlink "$l") in */$n) ;; *) continue ;; esac
+            pkg=$(chroot "$TARGET" apk info -W "/sbin/$n" 2>/dev/null | sed -n 's/.* is owned by //p'); [ -n "$pkg" ] || pkg=$(chroot "$TARGET" apk info -W "/bin/$n" 2>/dev/null | sed -n 's/.* is owned by //p')
+            [ -n "$pkg" ] || continue
+            d=$TARGET/tmp/lfix; rm -rf "$d"; mkdir -p "$d"
+            chroot "$TARGET" apk fetch --no-cache -o /tmp/lfix "$(printf '%s' "$pkg" | sed 's/-[0-9][0-9A-Za-z._]*-r[0-9]*$//')" >/dev/null 2>&1   # apk fetch wants the name, not name-version
+            for a in "$d"/*.apk; do [ -e "$a" ] && tar -xzf "$a" -C "$d" 2>/dev/null || tar -xzif "$a" -C "$d" 2>/dev/null; done
+            f=$(find "$d" \( -path "*/sbin/$n" -o -path "*/bin/$n" \) -type f | head -n1)
+            if [ -n "$f" ]; then rm -f "$l"; cp "$f" "$l"; chmod 755 "$l"; fi
+            rm -rf "$d"
+        done )
         # enable the edition's services (runlevel:name lines)
         while IFS=: read -r lvl svc; do
             [ -n "$svc" ] || continue

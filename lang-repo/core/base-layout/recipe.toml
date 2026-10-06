@@ -1,6 +1,6 @@
 [package]
 name = "base-layout"
-version = "0.3"
+version = "0.4"
 description = "LangeOS FHS skeleton: directory tree, passwd/group, merged-usr symlinks, init config"
 license = "MIT"
 
@@ -19,7 +19,7 @@ steps = [
     # accounts: root is locked (no default password); the first user is created by lange-setup
     "printf 'root:x:0:0:root:/root:/bin/sh\nmessagebus:x:100:100:D-Bus:/:/sbin/nologin\nchrony:x:102:102:chrony:/var/log/chrony:/sbin/nologin\nnobody:x:65534:65534:nobody:/:/sbin/nologin\n' > $DESTDIR/etc/passwd",
     "printf 'root:!:19000:0:99999:7:::\nmessagebus:!:19000:0:99999:7:::\nchrony:!:19000:0:99999:7:::\nnobody:!:19000:0:99999:7:::\n' > $DESTDIR/etc/shadow && chmod 600 $DESTDIR/etc/shadow",
-    "printf 'root:x:0:\ntty:x:5:\ndisk:x:6:\nwheel:x:10:\nvideo:x:12:\nuucp:x:14:\naudio:x:18:\nkvm:x:34:\nmessagebus:x:100:\nchrony:x:102:\ninput:x:101:\nseat:x:102:\nnogroup:x:65534:\n' > $DESTDIR/etc/group",
+    "printf 'root:x:0:\ntty:x:5:\ndisk:x:6:\nwheel:x:10:\nvideo:x:12:\nuucp:x:14:\naudio:x:18:\nkvm:x:34:\nmessagebus:x:100:\nchrony:x:102:\ninput:x:101:\nseat:x:120:\nnogroup:x:65534:\n' > $DESTDIR/etc/group",
     "printf '/bin/sh\n' > $DESTDIR/etc/shells",
     "printf '127.0.0.1 localhost\n::1 localhost\n' > $DESTDIR/etc/hosts",
     "printf 'NAME=\"LangeOS\"\nID=langeos\nPRETTY_NAME=\"LangeOS\"\n' > $DESTDIR/etc/os-release",

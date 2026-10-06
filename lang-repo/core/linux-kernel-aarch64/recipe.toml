@@ -35,10 +35,13 @@ steps = [
     # lockdown engages by itself when the firmware booted us with Secure Boot; modules are signed by an
     # ephemeral build key (MODULE_SIG, not forced) so lockdown still lets udev load them.
     "scripts/config --enable MD --enable BLK_DEV_DM --enable DM_CRYPT --enable CRYPTO_XTS --enable CRYPTO_AES_NI_INTEL --enable CRYPTO_USER_API_SKCIPHER --enable CRYPTO_USER_API_HASH --enable CRYPTO_ESSIV --enable CRYPTO_SHA256 --enable SECURITY --enable SECURITY_LOCKDOWN_LSM --enable SECURITY_LOCKDOWN_LSM_EARLY --enable LOCK_DOWN_IN_EFI_SECURE_BOOT --enable MODULE_SIG --enable MODULE_SIG_ALL --enable MODULE_SIG_SHA512 --enable EFI_STUB --module EFIVAR_FS",
+    "scripts/config --enable MODULE_COMPRESS --enable MODULE_COMPRESS_ZSTD --enable MODULE_DECOMPRESS",
     "make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig",
     "make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j${JOBS:-4} Image dtbs modules",
     "install -D arch/arm64/boot/Image $DESTDIR/boot/vmlinuz-rpi",
     "for d in arch/arm64/boot/dts/broadcom/bcm2710-rpi-*.dtb arch/arm64/boot/dts/broadcom/bcm2711-rpi-*.dtb arch/arm64/boot/dts/broadcom/bcm2712-rpi-*.dtb; do [ -e \"$d\" ] && install -D -m 644 \"$d\" $DESTDIR/boot/$(basename $d); done; true",
-    "PATH=\"/usr/sbin:/sbin:$PATH\" make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules_install INSTALL_MOD_PATH=$DESTDIR",
+    # mainline names the Pi 3 / Zero 2 W trees bcm2837-*; the firmware looks for bcm2710-* (same hardware), so ship both names
+    "for d in arch/arm64/boot/dts/broadcom/bcm2837-rpi-*.dtb; do [ -e \"$d\" ] && { install -D -m 644 \"$d\" $DESTDIR/boot/$(basename $d); install -D -m 644 \"$d\" $DESTDIR/boot/$(basename $d | sed s/bcm2837/bcm2710/); }; done; true",
+    "PATH=\"/usr/sbin:/sbin:$PATH\" make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules_install INSTALL_MOD_STRIP=1 INSTALL_MOD_PATH=$DESTDIR",
     "install -D .config $DESTDIR/boot/config-rpi-$(make -s ARCH=arm64 kernelrelease)",
 ]

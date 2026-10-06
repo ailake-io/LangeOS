@@ -1,6 +1,6 @@
 DESCRIPTION="NFS file server (NFSv4 only; exports nothing until you list a directory)"
 CATEGORY=fileserver
-APK="nfs-utils"
+APK="nfs-utils nfs-utils-openrc"
 SERVICES="default:nfs"
 SIZE_HINT="~10 MB"
 NOTES="Nothing is exported by default. Export a directory to your LAN only, then reload:

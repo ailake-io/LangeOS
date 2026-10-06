@@ -17,7 +17,11 @@ performance e tamanho. O que não está abaixo em "Entra" fica para depois da 1.
 | Atualizações | repositório assinado + pacotes binários + `lang upgrade` (o usuário escolhe; **segurança sempre destacada**) + `lange-update`; ver `UPDATES.md` | cliente pronto e testado; falta hospedar o repositório |
 | **Cargas de trabalho** | `lange-stack`: dados (PostgreSQL, Valkey…), ciência de dados, IA (CPU nativo, llama.cpp compilado, PyTorch/TF via contêiner glibc), blockchain (Bitcoin, Geth, IPFS), contêineres (Podman/Docker/k3s); ver `STACKS.md` | em teste |
 | Personalização | desktop em texto simples (temas, programas, atalhos), visual próprio LangeOS (verde-azulado escuro) | pronto (VM): temas lange, midnight e paper, painel e launcher verificados |
-| Raspberry Pi | imagem aarch64 (beta: só testada em QEMU) | beta |
+| **Criptografia de disco** | `lange-install --encrypt`: raiz em LUKS2 (dm-crypt no kernel), `/boot` separado, initramfs próprio (`lange-mkinitramfs`) | pronto (VM, BIOS): instala, pede a senha no boot, `lange-audit` passa |
+| **Secure Boot** | `lange-stack install secureboot` + `lange-secureboot enable`: suas próprias chaves, kernel assinado iniciado direto pelo firmware, *lockdown* do kernel | pronto (VM/OVMF): bota assinado, recusa kernel adulterado. A linha de comando fica na entrada do firmware (não assinada) |
+| **Servidor de arquivos** | stacks `samba` (SMB3, assinatura obrigatória, sem convidado) e `nfs` (só NFSv4) | em teste |
+| **Linguagem Kof** | stack `kof` (compilador no contêiner glibc); programas `--profile freestanding` rodam direto no LangeOS; ver `KOF.md` | pronto (VM) |
+| Raspberry Pi | imagem aarch64 com **kernel próprio** (`linux-kernel-aarch64`, cross-compilado) | beta: só testada em QEMU, sem hardware real |
 
 **Princípio:** a ISO traz só o necessário para instalar; tudo o mais (edições, bancos, IA, contêineres) é
 instalado depois com `lange-stack`, sem reinstalar o sistema. `lang get` traz pacotes binários do repositório
@@ -47,9 +51,9 @@ assinado (ex.: kernel gráfico) para um sistema que começou mínimo.
 
 ## Fica para depois da 1.0
 
-LUKS/initramfs; Secure Boot; file server (Samba/NFS);
-kernel aarch64 próprio e Pi 5; `rustc` a partir do source; ferramentas de host hermeticas (bison/meson);
- instalador gráfico; Portage (decisão: não incluir).
+Hardware real (nenhum teste fora de VM/QEMU); Pi 5 (mesmo kernel, experimental);
+`rustc` a partir do source; ferramentas de host herméticas (bison/meson); instalador gráfico;
+LUKS com UEFI+Secure Boot juntos (cada um foi testado separado); Portage (decisão: não incluir).
 
 ## Ordem de execução
 

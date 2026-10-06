@@ -1,6 +1,6 @@
 DESCRIPTION="Samba file server (SMB3 only, no guest access, a share per request)"
 CATEGORY=fileserver
-APK="samba samba-common-tools samba-openrc"
+APK="samba-server samba-server-openrc samba-common-tools"
 SERVICES="default:samba"
 SIZE_HINT="~60 MB"
 NOTES="Hardened defaults in /etc/samba/smb.conf: SMB3 minimum, signing required, no guests, no printers.
