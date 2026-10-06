@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+# Added by lange-secureboot enable. Warns loudly when Secure Boot was switched off or its keys were cleared.
+description="Check that Secure Boot is still enforced"
+depend() { after localmount; }
+start() {
+    if ! /usr/sbin/lange-secureboot check --quiet; then
+        eerror "SECURE BOOT IS OFF OR ITS KEYS WERE CLEARED: the signed boot chain is not enforced (see /run/lange-secureboot-alert)"
+    fi
+    return 0
+}

@@ -1,10 +1,12 @@
 #!/bin/sh
 # lange-secureboot: UEFI Secure Boot with YOUR OWN keys (no Microsoft key, no shim, no GRUB in the chain).
 #   lange-secureboot status    Secure Boot / Setup Mode state, signed images, firmware boot entries
-#   lange-secureboot enable    create keys, build + sign the boot images, enroll the keys (firmware in Setup Mode)
+#   lange-secureboot enable    create keys, build + sign the boot images, enroll the keys (firmware in Setup Mode);
+#                              refuses an unencrypted root unless you add --allow-unencrypted-root
 #   lange-secureboot sign      rebuild and re-sign the boot images (run after a kernel update; lange-update-grub does it)
 #   lange-secureboot tpm-seal  (encrypted root + TPM 2.0) unlock the disk by itself while Secure Boot state is unchanged
 #   lange-secureboot tpm-forget undo tpm-seal
+#   lange-secureboot check     exit 1 and warn when Secure Boot was switched off or its keys were cleared (runs at every boot)
 #   lange-secureboot disable   remove the firmware boot entries (GRUB boots again once Secure Boot is off)
 # Needs: doas lange-stack install secureboot   (sbsigntool, efitools, openssl, efibootmgr, binutils, systemd-efistub)
 # How it works: for each of the two newest kernels it builds ONE unified kernel image (UKI): the Linux kernel, the
@@ -174,12 +176,34 @@ tpm_forget() {
     for v in $(ls /boot/vmlinuz-* | sed 's|.*/vmlinuz-||'); do lange-mkinitramfs "$v"; done
     publish; echo "TPM seal removed: the passphrase is asked at every boot again."
 }
+root_encrypted() { awk '$2=="/" {print $1}' /proc/mounts | grep -q '^/dev/mapper/'; }
+# Secure Boot only protects while the firmware still enforces it. Whoever can open the firmware menu can clear the
+# keys (the UEFI design: only a firmware password stops that), so the system notices and says so loudly instead of
+# pretending: this runs at every boot (service lange-secureboot-check), in lange-audit and at login.
+check() {
+    [ -e "$D/enabled" ] || exit 0
+    state >/dev/null 2>&1 || true
+    sb=$(efivar SecureBoot); sm=$(efivar SetupMode)
+    if [ "$sb" = 1 ] && [ "$sm" != 1 ]; then rm -f /run/lange-secureboot-alert; exit 0; fi
+    msg="SECURE BOOT IS OFF OR ITS KEYS WERE CLEARED: the signed boot chain is no longer enforced. The firmware settings were changed (or the machine was opened). Do not trust this boot: re-enable Secure Boot in the firmware menu and run  doas lange-secureboot enable  (Setup Mode) again."
+    printf '%s\n' "$msg" > /run/lange-secureboot-alert; chmod 644 /run/lange-secureboot-alert
+    command -v logger >/dev/null && logger -p auth.crit -t lange-secureboot "$msg"
+    [ "$1" = --quiet ] || echo "$msg" >&2
+    exit 1
+}
 case "$1" in
-    status) state; for f in "$ESPD"/langeos-*.efi; do [ -e "$f" ] || continue; if sbverify --cert "$D/db.crt" "$f" >/dev/null 2>&1; then echo "  signed    $f"; else echo "  UNSIGNED  $f"; fi; done; efibootmgr 2>/dev/null | grep LangeOS | sed 's/^/  firmware: /' ;;
-    enable) mkkeys; sign; enroll; touch "$D/enabled" ;;
+    status) state; if root_encrypted; then echo "  root filesystem: encrypted (LUKS)"; else echo "  root filesystem: NOT encrypted (offline changes to / are not detected)"; fi; for f in "$ESPD"/langeos-*.efi; do [ -e "$f" ] || continue; if sbverify --cert "$D/db.crt" "$f" >/dev/null 2>&1; then echo "  signed    $f"; else echo "  UNSIGNED  $f"; fi; done; efibootmgr 2>/dev/null | grep LangeOS | sed 's/^/  firmware: /' ;;
+    enable)
+        if ! root_encrypted && [ "$2" != --allow-unencrypted-root ]; then
+            die "the root filesystem is NOT encrypted: Secure Boot would protect the boot chain only, and anyone with the disk could still change /usr, /etc or the init programs without being noticed. Encrypt it (lange-install --encrypt) or, if you accept that, run:  lange-secureboot enable --allow-unencrypted-root"
+        fi
+        mkkeys; sign; enroll; touch "$D/enabled"
+        command -v rc-update >/dev/null && rc-update add lange-secureboot-check default >/dev/null 2>&1
+        root_encrypted || echo "WARNING: the root filesystem is not encrypted; only the boot chain is protected." >&2 ;;
+    check) check "$2" ;;
     sign) sign ;;
     tpm-seal) tpm_seal ;;
     tpm-forget) tpm_forget ;;
-    disable) need efibootmgr; rm -f "$D/enabled"; for e in $(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} LangeOS.*/\1/p'); do efibootmgr -B -b "$e" >/dev/null; done; echo "firmware entries removed: GRUB boots again once Secure Boot is off (firmware menu)." ;;
+    disable) need efibootmgr; rm -f "$D/enabled" /run/lange-secureboot-alert; command -v rc-update >/dev/null && rc-update del lange-secureboot-check default >/dev/null 2>&1; for e in $(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} LangeOS.*/\1/p'); do efibootmgr -B -b "$e" >/dev/null; done; echo "firmware entries removed: GRUB boots again once Secure Boot is off (firmware menu)." ;;
     *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

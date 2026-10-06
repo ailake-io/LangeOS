@@ -52,7 +52,9 @@ root=$1; rw=$2; step=$3
 mount --make-rprivate /
 # order matters: a later bind of /tmp would hide binds made under it. /tmp first, then the
 # target rootfs (made read-only by the loop below), then the build dir on top (stays writable)
-for d in /tmp /var/tmp "$root" "$rw"; do [ -d "$d" ] && mount --bind "$d" "$d"; done
+# A plain bind fails (EINVAL) when the directory holds a mount made by someone else, for instance the FUSE mount of
+# an AppImage under /tmp: those submounts are locked in the new user namespace. --rbind carries them along instead.
+for d in /tmp /var/tmp "$root" "$rw"; do [ -d "$d" ] && { mount --bind "$d" "$d" 2>/dev/null || mount --rbind "$d" "$d"; }; done
 while read -r _ _ _ _ mp _; do
     case "$mp" in "$rw"|/tmp|/var/tmp|/proc*|/sys*|/dev*) continue;; esac
     mount -o remount,bind,ro "$mp" 2>/dev/null || true
@@ -109,5 +111,29 @@ mod tests {
         let ifaces: Vec<&str> = net.lines().skip(2).map(|l| l.split(':').next().unwrap().trim()).collect();
         assert_eq!(ifaces, vec!["lo"], "only loopback in the empty network namespace");
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A mount made by someone else under /tmp (an AppImage's FUSE mount) used to break the jail: a plain bind of
+    /// /tmp fails on locked submounts. The same situation is built here with a tmpfs mounted from an outer user
+    /// namespace.
+    #[test]
+    fn jail_survives_a_foreign_submount_under_tmp() {
+        if !available() {
+            eprintln!("user namespaces unavailable: skipping");
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("lang-jail-sub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, rw, sub) = (base.join("root"), base.join("root/build"), base.join("sub"));
+        std::fs::create_dir_all(&rw).unwrap();
+        std::fs::create_dir_all(&sub).unwrap();
+        let inner = command("echo jailed > ./probe && cat ./probe", &root, &rw, false);
+        let mut outer = Command::new("unshare");
+        outer.args(["--user", "--map-root-user", "--mount", "sh", "-c", "mount -t tmpfs tmpfs \"$1\" && shift && exec \"$@\"", "sh"]).arg(&sub);
+        outer.arg(inner.get_program()).args(inner.get_args()).current_dir(&rw);
+        let o = outer.output().unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(o.status.success(), "jail failed next to a foreign submount: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(String::from_utf8_lossy(&o.stdout).contains("jailed"));
     }
 }

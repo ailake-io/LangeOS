@@ -101,8 +101,12 @@ programa EFI, assinado com a sua chave e iniciado direto pelo firmware (o GRUB 2
 Boot sem `shim`, então ele não participa). Trocar qualquer byte da imagem, ou argumentos na entrada do firmware, não
 muda o que boota: o firmware recusa a imagem alterada e o *stub* ignora linhas de comando externas. A partição EFI
 fica montada **somente leitura**; só o `lange-secureboot` a abre para escrever. Guarde `/etc/lange/secureboot/` em
-local seguro. O que continua fora: quem consegue apagar as chaves no menu do firmware (**ponha uma senha no
-firmware**) e a raiz sem cifra (use `lange-install --encrypt`). Testado no OVMF do QEMU, junto com LUKS e TPM.
+local seguro. O que o sistema **não** consegue impedir: quem abre o menu do firmware pode apagar as chaves (é assim na UEFI; só a
+**senha do firmware** controla isso, e ela não pode ser definida pelo sistema: ponha uma). O que ele faz: a cada boot,
+em `lange-audit` e no login, **avisa em vermelho** se o Secure Boot foi desligado ou as chaves apagadas
+(`lange-secureboot check`), e o desbloqueio pelo TPM deixa de abrir o disco nesse estado. A raiz sem cifra não é
+protegida contra alteração offline: por isso o `lange-secureboot enable` **recusa** uma raiz sem LUKS, a menos que
+você aceite com `--allow-unencrypted-root`. Argumentos extras do kernel vão em `/etc/lange/cmdline.extra`. Testado no OVMF do QEMU, junto com LUKS e TPM.
 
 **Desbloqueio pelo TPM 2.0 (opcional, disco cifrado):** com o Secure Boot ligado, `doas lange-secureboot tpm-seal`
 guarda no TPM uma chave extra do disco, atrelada ao estado do Secure Boot (PCR 7). Nos boots seguintes o disco abre

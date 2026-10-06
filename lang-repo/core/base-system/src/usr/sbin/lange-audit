@@ -31,6 +31,12 @@ extra=$(netstat -tuln 2>/dev/null | awk -v allowed=" $ALLOWED_PORTS " '
         if (addr=="0.0.0.0" || addr=="" || addr=="::" || addr=="*") if (index(allowed, " " port " ")==0) print $1 "/" port }')
 [ -z "$extra" ] && ok "no unexpected listeners on all interfaces (allowed: $ALLOWED_PORTS)" || bad "unexpected listeners: $(echo $extra)"
 
+if [ -e /etc/lange/secureboot/enabled ]; then
+    echo "Boot"
+    if /usr/sbin/lange-secureboot check --quiet; then ok "Secure Boot is enforced by the firmware"; else bad "Secure Boot was switched off or its keys were cleared"; fi
+    if awk '$2=="/" {print $1}' /proc/mounts | grep -q '^/dev/mapper/'; then ok "root filesystem is encrypted"; else warn "root filesystem is not encrypted: Secure Boot protects the boot chain only"; fi
+fi
+
 echo "Kernel"
 chk() {
     f=/proc/sys/$(echo "$1" | tr . /)
