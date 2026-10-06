@@ -11,6 +11,11 @@ APP=com.valvesoftware.Steam
 [ "$(id -u)" = 0 ] || { echo "run as root: doas lange-gaming-setup"; exit 1; }
 command -v flatpak >/dev/null || { echo "flatpak is not installed"; exit 1; }
 mkdir -p /var/lib/lange /usr/local/share/applications
+rc-update add lange-gaming-tune default >/dev/null 2>&1   # CPU governor, max_map_count, zram, I/O scheduler
+# low-latency audio for games and emulators: 256-frame quantum at 48 kHz (5.3 ms), PipeWire may go down to 64
+mkdir -p /etc/pipewire/pipewire.conf.d /etc/pipewire/pipewire-pulse.conf.d
+printf 'context.properties = {\n    default.clock.rate = 48000\n    default.clock.quantum = 256\n    default.clock.min-quantum = 64\n    default.clock.max-quantum = 1024\n}\n' > /etc/pipewire/pipewire.conf.d/10-lange-lowlatency.conf
+printf 'pulse.properties = {\n    pulse.min.req = 256/48000\n    pulse.default.req = 512/48000\n    pulse.min.quantum = 256/48000\n}\n' > /etc/pipewire/pipewire-pulse.conf.d/10-lange-lowlatency.conf
 [ -e "$DONE" ] && { echo "Steam is already installed"; exit 0; }
 # until Steam is in place the menu shows a "Steam" entry that follows the installation
 cat > "$PENDING" <<E

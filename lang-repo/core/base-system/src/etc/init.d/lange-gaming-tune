@@ -1,0 +1,5 @@
+#!/sbin/openrc-run
+description="Gaming edition tuning: CPU governor, vm.max_map_count, zram swap, I/O scheduler (see lange-gaming-tune)"
+depend() { need localmount; before lange-gaming-setup; }
+start() { ebegin "Applying gaming tuning"; /usr/sbin/lange-gaming-tune start; eend 0; }
+stop() { /usr/sbin/lange-gaming-tune stop; return 0; }

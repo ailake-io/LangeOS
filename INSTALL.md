@@ -118,6 +118,17 @@ administrador. Depois:
   Aparência, programas e atalhos são arquivos de texto: `lange-theme list`, `lange-theme set midnight|paper|lange`,
   `lange-theme edit`. Leia `/usr/share/doc/lange-desktop/README`.
 
+  **Ajustes de desempenho do gaming** (`lange-gaming-tune`, serviço ligado a cada boot; `lange-gaming-tune status`
+  mostra o que está valendo; opções em `/etc/lange/gaming.conf`):
+  - governor da CPU `performance` (em notebook, `schedutil`); `vm.max_map_count=1048576` (muitos jogos e o Proton
+    travam sem isso); `kernel.split_lock_mitigate=0` (evita travadas em jogos do Proton);
+  - **zram** (swap comprimido na RAM, 50% da RAM) e escalonador de I/O por tipo de disco (`none` no NVMe);
+  - áudio PipeWire de baixa latência (256 amostras a 48 kHz, ~5 ms);
+  - **emuladores**: RetroArch com núcleos NES/SNES/GB/GBA/N64/NDS/PS1, Dolphin (GameCube/Wii), PPSSPP e DOSBox
+    Staging; controles Xbox/PlayStation (DualSense incluído)/Switch com vibração. PS2, PS3 e Switch não existem no
+    Alpine: use o Flatpak (`flatpak install flathub net.pcsx2.PCSX2`). Sem Bluetooth e sem NVIDIA proprietária
+    (só AMD e Intel). Só a parte de configuração foi verificada em VM; **FPS, GPU real e emuladores não foram medidos**.
+
 ## 4. Depois de instalado
 
 O desktop traz menu de programas (clique em **LangeOS** no painel ou botão direito na área de trabalho →

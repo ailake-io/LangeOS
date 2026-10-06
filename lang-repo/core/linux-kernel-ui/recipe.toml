@@ -51,6 +51,8 @@ steps = [
     # TPM 2.0 (built in: the initramfs has no modules): lets lange-secureboot tpm-seal bind the disk key to the
     # Secure Boot state. /dev/tpmrm0 comes from the resource manager.
     "scripts/config --enable TCG_TPM --enable TCG_TIS --enable TCG_CRB --enable HW_RANDOM_TPM",
+    # Game controllers (emulators, Steam Input): DualSense/DualShock (hid-playstation), rumble and LEDs on Xbox/PS/Switch pads, UHID (user-space HID devices)
+    "scripts/config --enable LEDS_CLASS --enable LEDS_CLASS_MULTICOLOR --module HID_PLAYSTATION --enable PLAYSTATION_FF --enable JOYSTICK_XPAD_FF --enable JOYSTICK_XPAD_LEDS --enable SONY_FF --enable NINTENDO_FF --enable UHID",
     "command -v zstd >/dev/null && scripts/config --enable KERNEL_ZSTD || true",
     "[ -z \"$FEATURE_FLAGS\" ] || scripts/config $FEATURE_FLAGS",
     "make olddefconfig",

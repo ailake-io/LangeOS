@@ -1,0 +1,68 @@
+#!/bin/sh
+# lange-gaming-tune: cheap, reversible performance settings for the gaming edition (nothing is written to disk
+# except the config; every setting is applied at runtime, at each boot, by the lange-gaming-tune service).
+#   lange-gaming-tune start     apply        lange-gaming-tune stop    undo zram swap
+#   lange-gaming-tune status    show what is in effect
+# Options in /etc/lange/gaming.conf (shell syntax):
+#   GOVERNOR=auto        auto = performance on desktops, schedutil on laptops (battery present); or any governor name
+#   ZRAM_PERCENT=50      compressed swap in RAM, as a percentage of RAM; 0 = off. Skipped when a swap already exists
+#   IOSCHED=auto         auto = none for NVMe, mq-deadline for the rest; or a scheduler name; "off" = leave alone
+GOVERNOR=auto; ZRAM_PERCENT=50; IOSCHED=auto
+[ -r /etc/lange/gaming.conf ] && . /etc/lange/gaming.conf
+Z=/sys/block/zram0
+zram_on() { grep -q '^/dev/zram0' /proc/swaps 2>/dev/null; }
+case "$1" in
+status)
+    echo "governor: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo 'n/a (no cpufreq)')"
+    echo "max_map_count: $(cat /proc/sys/vm/max_map_count)  swappiness: $(cat /proc/sys/vm/swappiness)  split_lock_mitigate: $(cat /proc/sys/kernel/split_lock_mitigate 2>/dev/null || echo n/a)"
+    if zram_on; then echo "zram swap: $(awk '/^\/dev\/zram0/{print int($3/1024)" MiB"}' /proc/swaps)"; else echo "zram swap: off"; fi
+    for q in /sys/block/*/queue/scheduler; do [ -r "$q" ] && echo "io $(echo "$q" | cut -d/ -f4): $(sed 's/.*\[\(.*\)\].*/\1/' "$q")"; done
+    exit 0 ;;
+stop)
+    zram_on && swapoff /dev/zram0 2>/dev/null
+    [ -w $Z/reset ] && echo 1 > $Z/reset
+    exit 0 ;;
+start) ;;
+*) echo "usage: lange-gaming-tune start|stop|status"; exit 1 ;;
+esac
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
+
+# 1. CPU frequency governor
+g=$GOVERNOR
+if [ "$g" = auto ]; then
+    g=performance; ls /sys/class/power_supply/BAT* >/dev/null 2>&1 && g=schedutil
+fi
+for c in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do
+    [ -w "$c/scaling_governor" ] || continue
+    g2=
+    grep -qw "$g" "$c/scaling_available_governors" 2>/dev/null || g2=performance
+    echo "${g2:-$g}" > "$c/scaling_governor" 2>/dev/null
+done
+
+# 2. kernel settings games and Proton need (max_map_count: many 64-bit games crash without it)
+sw=10
+# 3. zram: compressed swap in RAM (lzo-rle: the kernel default, the cheapest on CPU)
+if [ "${ZRAM_PERCENT:-0}" -gt 0 ] && [ -z "$(awk 'NR>1' /proc/swaps)" ]; then
+    [ -e $Z ] || cat /sys/class/zram-control/hot_add >/dev/null 2>&1
+    if [ -e $Z ] && command -v mkswap >/dev/null && command -v swapon >/dev/null; then
+        mem=$(awk '/^MemTotal/{print $2}' /proc/meminfo)
+        echo 1 > $Z/reset 2>/dev/null
+        echo $((mem * 1024 / 100 * ZRAM_PERCENT)) > $Z/disksize 2>/dev/null &&
+            mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0 2>/dev/null && sw=100
+    fi
+fi
+sysctl -q -w vm.max_map_count=1048576 vm.swappiness=$sw >/dev/null 2>&1
+# split lock detection penalises some Proton games with a multi-millisecond stall each time: off on a game machine
+sysctl -q -w kernel.split_lock_mitigate=0 >/dev/null 2>&1
+
+# 4. I/O scheduler by device type
+if [ "$IOSCHED" != off ]; then
+    for q in /sys/block/*/queue/scheduler; do
+        d=$(echo "$q" | cut -d/ -f4)
+        case "$d" in loop*|ram*|zram*|dm-*|sr*) continue ;; esac
+        s=$IOSCHED
+        if [ "$s" = auto ]; then case "$d" in nvme*) s=none ;; *) s=mq-deadline ;; esac; fi
+        grep -qw "$s" "$q" && echo "$s" > "$q" 2>/dev/null
+    done
+fi
+exit 0

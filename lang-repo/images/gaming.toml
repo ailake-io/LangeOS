@@ -1,5 +1,6 @@
 # Desktop + gaming stack: Mesa/Vulkan (AMD radv, Intel anv, llvmpipe fallback), PipeWire, SDL2,
-# RetroArch, native games, Flatpak. Steam (32-bit glibc) is installed from Flathub by lange-gaming-setup: at the
+# RetroArch + libretro cores (NES/SNES/GB/GBA/N64/NDS/PS1), Dolphin, PPSSPP, DOSBox Staging, native games, Flatpak.
+# PS2/PS3/Switch emulators are not in Alpine: use Flatpak (flathub: PCSX2, RPCS3). Steam (32-bit glibc) is installed from Flathub by lange-gaming-setup: at the
 # end of lange-install, or at the first boot when there was no network.
 # No gamemode: not packaged in Alpine v3.22.
 kind = "qcow2"
@@ -13,6 +14,6 @@ apk = ["iwd", "iwd-openrc", "openresolv", "wireless-regdb", "linux-firmware-inte
   "labwc", "foot", "pcmanfm", "librsvg", "seatd", "seatd-openrc", "eudev", "eudev-openrc", "dbus", "dbus-openrc", "libinput", "xkeyboard-config", "font-dejavu", "yambar", "fuzzel", "swaybg", "wl-clipboard", "grim", "slurp", "wlr-randr", "mesa-dri-gallium", "mesa-egl", "mesa-gles", "mesa-vulkan-ati", "mesa-vulkan-intel", "mesa-vulkan-swrast", "vulkan-loader",
   "linux-firmware-amdgpu", "linux-firmware-i915",
   "pipewire", "wireplumber", "pipewire-pulse", "pipewire-alsa", "alsa-utils",
-  "sdl2", "retroarch", "luanti", "openttd", "mangohud", "steam-devices", "flatpak",
+  "sdl2", "retroarch", "retroarch-joypad-autoconfig", "libretro-core-info", "libretro-mgba", "libretro-gambatte", "libretro-fceumm", "libretro-nestopia", "libretro-bsnes", "libretro-mupen64plus", "libretro-melonds", "libretro-desmume", "libretro-beetle-psx", "libretro-gpsp", "libretro-vbam", "dolphin-emu", "ppsspp", "dosbox-staging", "luanti", "openttd", "mangohud", "steam-devices", "flatpak",
 ]
-services = ["sysinit:udev", "sysinit:udev-trigger", "default:dbus", "default:seatd", "default:iwd", "default:chronyd", "default:lange-firewall", "default:lange-gaming-setup"]
+services = ["sysinit:udev", "sysinit:udev-trigger", "default:dbus", "default:seatd", "default:iwd", "default:chronyd", "default:lange-firewall", "default:lange-gaming-tune", "default:lange-gaming-setup"]
