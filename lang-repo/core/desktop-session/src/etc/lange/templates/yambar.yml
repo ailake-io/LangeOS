@@ -8,12 +8,10 @@ bar:
   left:
     - label:
         content:
-          string: {text: "  LangeOS  ", foreground: @ACCENT@ff}
-        on-click: lange-launcher
+          string: {text: "  LangeOS  ", foreground: @ACCENT@ff, on-click: lange-launcher}
     - label:
         content:
-          string: {text: " Files ", foreground: @FG@ff}
-        on-click: lange-files
+          string: {text: " Files ", foreground: @FG@ff, on-click: lange-files}
   right:
     - cpu:
         poll-interval: 2000
