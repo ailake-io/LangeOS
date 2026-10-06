@@ -16,19 +16,65 @@ Requisitos mínimos da máquina (ou VM): 1 GB de RAM (server) / 2 GB (desktop), 
 **O que foi testado:** QEMU/KVM (BIOS e UEFI) e **VirtualBox 7.2.6** (instalar, bootar e `lange-audit`; sessão
 gráfica no desktop e no gaming; Steam instalada no gaming). **Hardware real não foi testado.**
 
-## 1. VirtualBox (passo a passo, testado)
+## 1. VirtualBox (passo a passo, testado no 7.2.6)
 
-1. **Nova máquina** → Nome `LangeOS`, ISO: a ISO escolhida, Tipo `Linux`, Versão `Other Linux (64-bit)`.
-   Marque **Skip Unattended Installation**.
-2. **Hardware**: 2048 MB de RAM (1024 MB basta para o server), 2 CPUs.
-3. **Disco**: crie um disco virtual novo, 20 GB (VDI, dinâmico).
-4. Antes de iniciar, em **Configurações**:
-   - *Sistema → Placa-mãe*: **Habilitar EFI** é opcional. Funciona com BIOS (padrão) e com EFI; use o mesmo modo
-     na instalação e nos boots seguintes.
-   - *Tela*: Controlador gráfico **VMSVGA**, memória de vídeo **128 MB** (desktop). Não ligue a aceleração 3D.
-   - *Armazenamento*: a ISO no leitor óptico; controlador SATA (padrão).
-   - *Rede*: NAT (padrão) com adaptador **Intel PRO/1000 MT Desktop** serve; precisa de DHCP.
-5. Inicie. O GRUB mostra "LangeOS (live)" e entra sozinho em 3 segundos.
+ISOs prontas em `release/virtualbox/` (confira com `sha256sum -c SHA256SUMS`): `langeos-server.iso`,
+`langeos-desktop.iso`, `langeos-gaming.iso`. Use **uma VM por ISO**.
+
+### 1.1 Criar a VM
+
+1. Abra o VirtualBox → **Nova** (*New*).
+2. **Nome**: `LangeOS-server` (ou `-desktop`, `-gaming`). **Imagem ISO**: a ISO escolhida.
+   **Tipo**: `Linux`. **Versão**: `Other Linux (64-bit)`.
+3. Marque **Skip Unattended Installation** (senão o VirtualBox tenta instalar sozinho e falha).
+4. **Hardware**:
+
+   | ISO | Memória | CPUs |
+   |---|---|---|
+   | server | 1024 MB | 1-2 |
+   | desktop / gaming | 2048 MB (gaming: 4096 MB se for abrir a Steam) | 2 |
+
+   **EFI**: deixe desmarcado (BIOS) ou marque; os dois funcionam. Use o mesmo modo na instalação e depois.
+5. **Disco rígido**: criar novo, VDI, dinâmico. **4 GB** (server) ou **8 GB ou mais** (desktop/gaming; a Steam
+   e os jogos pedem mais, 20 GB é confortável).
+6. Concluir (*Finish*).
+
+### 1.2 Ajustar as configurações (antes de iniciar)
+
+Selecione a VM → **Configurações** (*Settings*):
+
+- **Sistema → Placa-mãe**: em *Habilitar EFI* use o modo escolhido no passo 4 acima.
+- **Tela** (desktop e gaming):
+  - *Controlador gráfico*: **VMSVGA**
+  - *Memória de vídeo*: **128 MB**
+  - *Habilitar aceleração 3D*: **desmarcado**
+- **Armazenamento**: a ISO no leitor óptico, o disco no controlador **SATA** (padrão).
+- **Rede**: *Adaptador 1* → **NAT**, avançado → tipo **Intel PRO/1000 MT Desktop (82540EM)**.
+  A instalação baixa pacotes, então precisa de rede com DHCP (o NAT já dá).
+- **Áudio** (desktop/gaming): controlador **Intel HD Audio**.
+- **USB**: controlador **USB 3.0 (xHCI)** e dispositivo apontador **Tablet USB** (mouse sem captura).
+
+### 1.3 Iniciar e instalar
+
+1. **Iniciar**. O GRUB mostra "LangeOS (live)" e entra sozinho em 3 segundos.
+2. Siga a seção 2 abaixo (criar o administrador, `doas lange-install`). Atalho:
+   `doas lange-install --fs ext4 --edition desktop /dev/sda` (`server` ou `gaming` nas outras ISOs).
+3. Ao ver `Installed.`: **Máquina → Fechar → Desligar**, depois em *Configurações → Armazenamento* **remova a ISO**
+   do leitor, e inicie a VM de novo.
+4. **Desktop/gaming**: no login do tty1 digite usuário e senha; a sessão gráfica sobe sozinha (uns 20-40 s).
+   No gaming a Steam está no menu *LangeOS*.
+
+### 1.4 Se algo não funcionar
+
+| Sintoma | O que fazer |
+|---|---|
+| Tela preta após o login (desktop) | Confirme **VMSVGA** com 128 MB e 3D desmarcado |
+| Não entra na ISO | Confirme que o disco não é o primeiro dispositivo de boot (*Sistema → Ordem de boot*: óptico primeiro) |
+| Instalação sem rede / não baixa edição | *Rede* em NAT, adaptador ligado e cabo conectado |
+| Sem som | *Áudio* → Intel HD Audio |
+
+Combinações verificadas no VirtualBox: server (BIOS e EFI), desktop (BIOS), gaming (EFI). As outras devem funcionar,
+mas não foram testadas. Jogos e aceleração 3D não foram testados.
 
 ## 2. Instalar (live → disco)
 
