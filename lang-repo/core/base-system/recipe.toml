@@ -1,12 +1,12 @@
 [package]
 name = "base-system"
-version = "0.9"
+version = "0.10"
 description = "LangeOS system policy: profile/umask, fstab, kernel+network hardening (sysctl), logging, cron, firewall, first-boot setup wizard"
 license = "MIT"
 
 [source]
-url = "base-system-0.9.tar.gz"
-sha256 = "12af66eee241ca32590080bcee850ecdb56477998c3d422aa90512045c068594"
+url = "base-system-0.10.tar.gz"
+sha256 = "4da40aeaa0073641eb870bf4491e8f309cfb96c063578a655f786a4ed2953025"
 
 [dependencies]
 run = ["base-layout", "busybox", "openrc"]
