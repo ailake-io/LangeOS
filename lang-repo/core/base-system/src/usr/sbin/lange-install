@@ -106,7 +106,7 @@ if [ -n "$ENC" ]; then
     say "Unlock the new volume:"
     n=0; until cryptsetup open "$RP" cryptroot; do n=$((n + 1)); [ $n -ge 3 ] && die "could not open the encrypted volume"; done
     ROOTDEV=/dev/mapper/cryptroot
-    trap 'umount -R "$TARGET" 2>/dev/null; cryptsetup close cryptroot 2>/dev/null' EXIT
+    trap 'umount "$TARGET/boot/efi" "$TARGET/boot" "$TARGET" 2>/dev/null; cryptsetup close cryptroot 2>/dev/null' EXIT
 fi
 case "$FS" in
     ext4) mke2fs -q -t ext4 -L langeos "$ROOTDEV"; MOPT=defaults,noatime,errors=remount-ro ;;
@@ -156,9 +156,9 @@ cp "$MEDIA"/boot/System.map-* "$MEDIA"/boot/config-* "$TARGET/boot/" 2>/dev/null
 cat > "$TARGET/etc/fstab" <<EOF
 # pass 0: the kernel mounts the root read-write, so boot-time fsck must not touch it (ext4 is journaled)
 UUID=$ROOTUUID  /          $FS      $MOPT  0 0
-UUID=$ESPUUID   /boot/efi  vfat      umask=0077,noatime                  0 0
 ${BOOTUUID:+UUID=$BOOTUUID   /boot      ext4      defaults,noatime                    0 0
-}proc            /proc      proc      nosuid,nodev,noexec,hidepid=2       0 0
+}UUID=$ESPUUID   /boot/efi  vfat      umask=0077,noatime                  0 0
+proc            /proc      proc      nosuid,nodev,noexec,hidepid=2       0 0
 sysfs           /sys       sysfs     nosuid,nodev,noexec                 0 0
 devtmpfs        /dev       devtmpfs  nosuid,mode=0755                    0 0
 tmpfs           /dev/shm   tmpfs     nosuid,nodev,noexec,mode=1777       0 0
@@ -187,7 +187,7 @@ ${INITRD}
 }
 EOF
 EARLY=$(mktemp)   # private temp file, not a predictable /tmp name
-trap 'rm -f "$EARLY"; if [ -n "$ENC" ]; then umount -R "$TARGET" 2>/dev/null; cryptsetup close cryptroot 2>/dev/null; fi' EXIT
+trap 'rm -f "$EARLY"; if [ -n "$ENC" ]; then umount "$TARGET/boot/efi" "$TARGET/boot" "$TARGET" 2>/dev/null; cryptsetup close cryptroot 2>/dev/null; fi' EXIT
 cat > "$EARLY" <<EOF
 search --no-floppy --fs-uuid --set=root ${BOOTUUID:-$ROOTUUID}
 set prefix=(\$root)/boot/grub
@@ -227,11 +227,11 @@ if [ "$ED" != base ]; then
         say "         after the first boot run: apk add \$(cat $EDDIR/$ED.apk)"
     fi
     rm -f "$TARGET/etc/resolv.conf"
-    umount -R "$TARGET/sys" "$TARGET/dev" "$TARGET/proc" 2>/dev/null || true
+    for m in sys dev proc; do umount -l "$TARGET/$m" 2>/dev/null; done   # busybox umount has no -R; lazy also detaches the rbind submounts
 fi
 
 sync
-if [ -n "$ENC" ]; then umount -R "$TARGET"; cryptsetup close cryptroot; trap - EXIT; rm -f "$EARLY"; else umount "$TARGET/boot/efi" "$TARGET"; fi
+if [ -n "$ENC" ]; then umount "$TARGET/boot/efi" "$TARGET/boot" "$TARGET"; cryptsetup close cryptroot; trap - EXIT; rm -f "$EARLY"; else umount "$TARGET/boot/efi" "$TARGET"; fi
 say ""
 say "Installed. Remove the install media and reboot: the first boot asks for the administrator account."
 say "Add more later, when you want it:  doas lange-stack list"

@@ -128,7 +128,7 @@ Duas imagens, geradas por `lang image build --target docker-min|docker` (um tar 
 | Imagem | Conteúdo | Tamanho |
 |---|---|---|
 | `docker-min` | musl + busybox + certificados | ~3 MB (o `alpine:3.22` tem 8,6 MB) |
-| `docker` | o de cima + `apk` + `lang` (instala pacotes dentro) | a medir |
+| `docker` | o de cima + `apk` + `lang` (instala pacotes dentro) | ~12 MB |
 
 ```sh
 lang --root $ROOT --repo lang-repo/core image build --target docker-min --out langeos-min.tar

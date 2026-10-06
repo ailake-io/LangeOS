@@ -1,0 +1,38 @@
+DESCRIPTION="Kof language (JVM, native, JS): the official distribution, run in the glibc container"
+CATEGORY=dev
+INCLUDES="glibc"
+APK="curl ca-certificates"
+SIZE_HINT="~350 MB (Kof 173 MB + its JDK) + the glibc container"
+NOTES="The Kof compiler is a Java program and its release ships a glibc JDK, so it runs in lange-glibc;
+your home and project folders are shared, so 'kof' works on them as usual:
+  kof version
+  kof build . --target native --output out     compile to a native ELF (no libc, no JVM)
+  ./out/<program>                              ...and run it here, directly on LangeOS: it needs nothing
+  kof run hello.kf --target native
+The native target (x86_64; native.arm = aarch64 for the Raspberry Pi) is the one that fits LangeOS: small,
+fast to start, no runtime. The JVM target works too but pulls in a JDK. Installed per user in
+~/.local/share/kof (release 0.5.0-beta, SHA-256 pinned: a different file is refused)."
+KOF_VER=0.5.0-beta
+KOF_SHA=f93f02eb62af584ea49ffb44efdbf54f970bdb9570f16fdc48ccc28242798ca9
+post() {
+    u=$(login_user)
+    [ -n "$u" ] && [ "$u" != root ] || { echo "run this through doas as your own user: it installs Kof in your home"; return 1; }
+    h=$(getent passwd "$u" 2>/dev/null | cut -d: -f6); [ -n "$h" ] || h=/home/$u
+    url=https://github.com/KofLang/Kof4j/releases/download/kof-$KOF_VER-linux-x86_64/kof-$KOF_VER-linux-x86_64.tar.gz
+    cat > /usr/local/bin/kof <<'WRAP'
+#!/bin/sh
+# kof: the Kof distribution needs glibc (its release carries a glibc JDK), so it runs in the lange-glibc container.
+KOF_HOME=${KOF_HOME:-$HOME/.local/share/kof/current}
+[ -x "$KOF_HOME/bin/kof" ] || { echo "kof: not installed for $(id -un): run  doas lange-stack install kof"; exit 1; }
+[ -e "$(lange-glibc path)/bin/sh" ] || lange-glibc init || exit 1
+exec lange-glibc run "$KOF_HOME/bin/kof" "$@"
+WRAP
+    chmod 755 /usr/local/bin/kof
+    su "$u" -c "export HOME=$h; set -e
+        mkdir -p \$HOME/.local/share/kof && cd \$HOME/.local/share/kof
+        curl -fL --proto '=https' -o kof.tgz '$url'
+        echo '$KOF_SHA  kof.tgz' | sha256sum -c - || { rm -f kof.tgz; echo 'checksum mismatch: refusing the download'; exit 1; }
+        tar -xzf kof.tgz --no-same-owner && ln -sfn kof-$KOF_VER-linux-x86_64 current && rm -f kof.tgz
+        lange-glibc init" || return 1
+    echo "Kof $KOF_VER installed for $u. Try:  kof version"
+}

@@ -1,15 +1,17 @@
 #!/bin/sh
-# lange-secureboot: UEFI Secure Boot with YOUR OWN keys (no Microsoft key, no shim).
-#   lange-secureboot status    Secure Boot / Setup Mode state, signed files
-#   lange-secureboot enable    create keys, sign GRUB + kernels, enroll the keys (firmware must be in Setup Mode)
-#   lange-secureboot sign      re-sign GRUB and the kernels (run after a kernel update; lange-update-grub does it)
-#   lange-secureboot disable   stop signing (turn Secure Boot off in the firmware menu to boot unsigned again)
-# Needs: doas lange-stack install secureboot   (sbsigntool, efitools, openssl)
-# How it protects: the firmware only runs GRUB signed with your db key; GRUB only loads kernels signed with it;
-# the kernel then locks itself down (no unsigned modules, no /dev/mem, no kexec). The boot menu text file
-# (grub.cfg) and /boot are NOT signed: someone with physical access can still edit kernel parameters, so combine
-# with a disk-encrypted root (lange-install --encrypt) and a firmware password.
-D=/etc/lange/secureboot; EFI=/boot/efi/EFI/BOOT/BOOTX64.EFI
+# lange-secureboot: UEFI Secure Boot with YOUR OWN keys (no Microsoft key, no shim, no GRUB in the chain).
+#   lange-secureboot status    Secure Boot / Setup Mode state, signed files, firmware boot entries
+#   lange-secureboot enable    create keys, sign the kernels, enroll the keys (firmware must be in Setup Mode)
+#   lange-secureboot sign      re-sign and republish the kernels (run after a kernel update; lange-update-grub does it)
+#   lange-secureboot disable   remove the firmware boot entries (GRUB boots again once Secure Boot is off)
+# Needs: doas lange-stack install secureboot   (sbsigntool, efitools, openssl, efibootmgr)
+# How it works: the Linux kernel is itself an EFI program. The firmware only runs it when it is signed with your
+# db key, and it then locks itself down (no unsigned modules, no /dev/mem, no kexec). The kernel and initramfs are
+# copied to the EFI partition and the firmware boots them directly through boot entries (efibootmgr): GRUB cannot
+# be used because GRUB 2.14 refuses to load anything under Secure Boot without shim or its own PGP keys.
+# Limit: the kernel command line lives in the firmware boot entry and is not signed; anyone who can change firmware
+# variables can change it. Combine with an encrypted root (lange-install --encrypt) and a firmware password.
+D=/etc/lange/secureboot; ESPD=/boot/efi/EFI/LangeOS
 GUID=$(cat "$D/guid" 2>/dev/null)
 die() { echo "lange-secureboot: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root (doas lange-secureboot ...)"
@@ -41,8 +43,29 @@ signfile() {   # sign in place (a fresh kernel or GRUB image is always unsigned;
 sign() {
     [ -e "$D/db.key" ] || die "no keys yet: run lange-secureboot enable"
     for k in /boot/vmlinuz-*; do [ -e "$k" ] && signfile "$k"; done
-    [ -e "$EFI" ] && signfile "$EFI"
-    return 0
+    publish
+}
+# copy the two newest signed kernels (and their initramfs) to the EFI partition and point the firmware at them
+publish() {
+    need efibootmgr
+    mountpoint -q /boot/efi || die "/boot/efi is not mounted"
+    state >/dev/null || die "boot in UEFI mode first"
+    set -- $(ls /boot/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V -r | head -n 2)
+    [ $# -gt 0 ] || die "no kernels in /boot"
+    mkdir -p "$ESPD"
+    base=$(tr ' ' '\n' < /proc/cmdline | grep -v -E '^(initrd=|BOOT_IMAGE=)' | tr '\n' ' ')
+    src=$(awk '$2=="/boot/efi" {print $1}' /proc/mounts | head -n1); sb=$(basename "$src")
+    part=$(cat "/sys/class/block/$sb/partition"); disk=/dev/$(basename "$(readlink -f "/sys/class/block/$sb/..")")
+    for e in $(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} LangeOS.*/\1/p'); do efibootmgr -B -b "$e" >/dev/null; done
+    rm -f "$ESPD"/vmlinuz-*.efi "$ESPD"/initramfs-*.img
+    list=""; for v in "$@"; do list="$v $list"; done   # oldest first: each new entry goes to the front of the boot order
+    for v in $list; do
+        cp "/boot/vmlinuz-$v" "$ESPD/vmlinuz-$v.efi"
+        args=$base; if [ -e "/boot/initramfs-$v.img" ]; then cp "/boot/initramfs-$v.img" "$ESPD/initramfs-$v.img"; args="$args initrd=\\EFI\\LangeOS\\initramfs-$v.img"; fi
+        efibootmgr -c -d "$disk" -p "$part" -L "LangeOS $v" -l "\\EFI\\LangeOS\\vmlinuz-$v.efi" -u "$args" >/dev/null || die "could not create the boot entry for $v"
+        echo "boot entry: LangeOS $v"
+    done
+    sync   # the signatures and copies must be on disk before the next boot (the firmware refuses unsigned files)
 }
 enroll() {
     need cert-to-efi-sig-list sign-efi-sig-list efi-updatevar
@@ -57,9 +80,9 @@ enroll() {
     echo "keys enrolled. Reboot: Secure Boot will be on."
 }
 case "$1" in
-    status) state; for f in /boot/vmlinuz-* "$EFI"; do [ -e "$f" ] || continue; if sbverify --cert "$D/db.crt" "$f" >/dev/null 2>&1; then echo "  signed    $f"; else echo "  UNSIGNED  $f"; fi; done ;;
+    status) state; for f in /boot/vmlinuz-* "$ESPD"/vmlinuz-*.efi; do [ -e "$f" ] || continue; if sbverify --cert "$D/db.crt" "$f" >/dev/null 2>&1; then echo "  signed    $f"; else echo "  UNSIGNED  $f"; fi; done; efibootmgr 2>/dev/null | grep LangeOS | sed 's/^/  firmware: /' ;;
     enable) mkkeys; sign; enroll; touch "$D/enabled" ;;
     sign) sign ;;
-    disable) rm -f "$D/enabled"; echo "signing stopped. Disable Secure Boot in the firmware menu if the signed files must not be required." ;;
+    disable) need efibootmgr; rm -f "$D/enabled"; for e in $(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} LangeOS.*/\1/p'); do efibootmgr -B -b "$e" >/dev/null; done; echo "firmware entries removed: GRUB boots again once Secure Boot is off (firmware menu)." ;;
     *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

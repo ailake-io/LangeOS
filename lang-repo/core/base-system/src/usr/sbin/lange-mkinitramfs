@@ -11,11 +11,12 @@ K=${1:-$(ls /boot/vmlinuz-* | sed 's|.*/vmlinuz-||' | sort -V | tail -n1)}
 command -v cryptsetup >/dev/null || { echo "cryptsetup is not installed (doas apk add cryptsetup)"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 mkdir -p "$W"/bin "$W"/sbin "$W"/dev "$W"/proc "$W"/sys "$W"/newroot "$W"/run "$W"/etc "$W"/tmp "$W"/lib "$W"/usr/lib
-# copy a binary and every shared library it needs (musl's ldd prints "name => /path")
+# copy a binary and every shared library it needs (musl's loader prints "name => /path", like ldd, which we may not have)
+LDSO=$(ls /lib/ld-musl-*.so.1 2>/dev/null | head -n1); [ -n "$LDSO" ] || { echo "musl loader not found"; exit 1; }
 addbin() {
     b=$(command -v "$1") || { echo "missing $1"; exit 1; }
     b=$(readlink -f "$b"); mkdir -p "$W$(dirname "$b")"; cp "$b" "$W$b"
-    ldd "$b" 2>/dev/null | sed -n 's|.*=> \(/[^ ]*\).*|\1|p; s|^[[:space:]]*\(/[^ ]*\) .*|\1|p' | while read -r l; do
+    "$LDSO" --list "$b" 2>/dev/null | sed -n 's|.*=> \(/[^ ]*\).*|\1|p; s|^[[:space:]]*\(/[^ ]*\) .*|\1|p' | while read -r l; do
         r=$(readlink -f "$l"); mkdir -p "$W$(dirname "$l")" "$W$(dirname "$r")"
         [ -e "$W$r" ] || cp "$r" "$W$r"
         [ "$l" = "$r" ] || ln -sf "$r" "$W$l" 2>/dev/null || true

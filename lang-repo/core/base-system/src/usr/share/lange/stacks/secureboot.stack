@@ -1,9 +1,10 @@
-DESCRIPTION="UEFI Secure Boot with your own keys (sign GRUB and kernels, kernel lockdown)"
+DESCRIPTION="UEFI Secure Boot with your own keys (signed kernel booted straight by the firmware, kernel lockdown)"
 CATEGORY=security
-APK="sbsigntool efitools openssl util-linux-misc"
+APK="sbsigntool efitools openssl util-linux-misc efibootmgr"
 SIZE_HINT="~3 MB"
 NOTES="UEFI only. Put the firmware in Setup Mode (clear the Secure Boot keys), then:
-  doas lange-secureboot enable      creates keys, signs GRUB + kernels, enrolls the keys
+  doas lange-secureboot enable      creates keys, signs the kernels, adds firmware boot entries, enrolls the keys
   doas reboot                        Secure Boot is now on;  doas lange-secureboot status
-Kernel updates are signed automatically by lange-update-grub. Keep /etc/lange/secureboot/ backed up offline.
-Pair it with an encrypted root (lange-install --encrypt): the boot menu text is not signed."
+Kernel updates are signed and republished automatically by lange-update-grub. Keep /etc/lange/secureboot/ backed up offline.
+The kernel command line is stored in the firmware entry and is not signed: pair it with an encrypted root
+(lange-install --encrypt) and a firmware password."
