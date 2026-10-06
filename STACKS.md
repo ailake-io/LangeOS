@@ -31,7 +31,7 @@ doas lange-stack remove postgres      remove os pacotes exclusivos do stack (seu
 | Dados | `postgres`, `mariadb`, `valkey` (compatível com Redis), `memcached`, `nats`, `mosquitto` | nativo, só em `localhost`, ajustados à RAM |
 | Ciência de dados | `data-science` (NumPy, pandas, SciPy, scikit-learn, Matplotlib, statsmodels, Arrow, Jupyter) | nativo |
 | IA | `ai-ml` (ML clássico em CPU), `ai-llm` (llama.cpp compilado para a sua CPU), `ai-gpu` / `glibc` (PyTorch, TensorFlow, CUDA) | nativo / compilado / contêiner glibc |
-| Servidor de arquivos | `samba` (SMB3 obrigatório, sem convidado, assinatura exigida) | nativo; porta fechada até `lange-firewall allow` para a sua LAN. **Servidor NFS: não incluído** (o `rpcbind` do Alpine falha no musl; cliente NFS funciona) |
+| Servidor de arquivos | `samba` (SMB3 obrigatório, sem convidado, assinatura exigida), `nfs` (só NFSv4, nada exportado até você listar) | nativo; porta fechada até `lange-firewall allow` para a sua LAN |
 | Segurança | `secureboot` (Secure Boot com as suas chaves: assina o GRUB e os kernels; o kernel entra em *lockdown*) | nativo, só UEFI |
 | Linguagem Kof | `kof` (compilador oficial no contêiner glibc; programas `--profile freestanding` rodam direto no LangeOS, estáticos e sem libc) | contêiner glibc para compilar; binário nativo para rodar |
 | Programas gráficos | `apps` (arquivos, editor, imagens, PDF, vídeo, mixer), `browser` (Firefox), `flatpak` (Flathub) | só nas edições com interface; aparecem no menu com ícone |

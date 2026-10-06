@@ -86,18 +86,17 @@ Mais segurança e serviços, opcionais:
 
 ```sh
 doas lange-stack install secureboot     # Secure Boot com as suas chaves (só UEFI)
-doas lange-stack install samba          # servidor de arquivos (SMB); a porta só abre se você mandar
+doas lange-stack install samba          # servidor de arquivos (SMB), ou nfs (NFSv4); a porta só abre se você mandar
 doas lange-stack install kof            # linguagem Kof (veja KOF.md)
 ```
 
 **Secure Boot:** ponha o firmware em *Setup Mode* (apague as chaves do Secure Boot no menu do firmware), depois
 `doas lange-secureboot enable` e reinicie; `doas lange-secureboot status` mostra o estado. O firmware passa a iniciar
 direto o kernel assinado com a sua chave (o GRUB não participa, porque o GRUB 2.14 não carrega nada sob Secure Boot
-sem o `shim`). A linha de comando do kernel fica na entrada do firmware e não é assinada: combine com disco cifrado
-e senha no firmware. Guarde `/etc/lange/secureboot/` em local seguro. Testado só no OVMF do QEMU.
+sem o `shim`). A linha de comando do kernel (na entrada do firmware) e o initramfs (na partição EFI) **não são assinados**: quem tem acesso físico ao disco pode alterá-los. Combine com disco cifrado e senha no firmware; assinar o initramfs (imagem unificada) fica para uma próxima versão. Guarde `/etc/lange/secureboot/` em local seguro. Testado no OVMF do QEMU, inclusive junto com disco cifrado (LUKS).
 
-**Servidor de arquivos:** o Samba (SMB3, assinatura obrigatória, sem convidado) vem com a porta **fechada**
-pelo firewall; abra só para a sua rede, ex.: `doas lange-firewall allow 445/tcp samba --from 192.168.0.0/24`. O **servidor NFS não está incluído** nesta versão (cliente NFS funciona).
+**Servidor de arquivos:** o Samba (SMB3, assinatura obrigatória, sem convidado) e o NFSv4 vêm com a porta **fechada**
+pelo firewall; abra só para a sua rede, ex.: `doas lange-firewall allow 445/tcp samba --from 192.168.0.0/24`.
 
 Mais detalhes: [STACKS.md](STACKS.md) (frameworks), [UPDATES.md](UPDATES.md) (atualizações).
 

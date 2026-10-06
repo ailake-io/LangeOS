@@ -25,9 +25,9 @@ state() {
 }
 mkkeys() {
     [ -e "$D/db.key" ] && return 0
-    need openssl uuidgen
+    need openssl
     mkdir -p "$D"; chmod 700 "$D"; cd "$D" || exit 1
-    uuidgen > guid; GUID=$(cat guid)
+    cat /proc/sys/kernel/random/uuid > guid; GUID=$(cat guid)   # busybox has no uuidgen
     for k in PK KEK db; do
         openssl req -new -x509 -newkey rsa:3072 -nodes -sha256 -days 3650 -subj "/CN=LangeOS $k $(hostname)/" -keyout $k.key -out $k.crt 2>/dev/null || die "openssl failed"
         chmod 600 $k.key

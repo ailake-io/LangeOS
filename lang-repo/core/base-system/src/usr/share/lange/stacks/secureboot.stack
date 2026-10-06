@@ -1,6 +1,6 @@
 DESCRIPTION="UEFI Secure Boot with your own keys (signed kernel booted straight by the firmware, kernel lockdown)"
 CATEGORY=security
-APK="sbsigntool efitools openssl util-linux-misc efibootmgr"
+APK="sbsigntool efitools openssl efibootmgr"
 SIZE_HINT="~3 MB"
 NOTES="UEFI only. Put the firmware in Setup Mode (clear the Secure Boot keys), then:
   doas lange-secureboot enable      creates keys, signs the kernels, adds firmware boot entries, enrolls the keys
