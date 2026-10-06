@@ -91,9 +91,20 @@ doas lange-stack install kof            # linguagem Kof (veja KOF.md)
 ```
 
 **Secure Boot:** ponha o firmware em *Setup Mode* (apague as chaves do Secure Boot no menu do firmware), depois
-`doas lange-secureboot enable` e reinicie; `doas lange-secureboot status` mostra o estado. O firmware passa a iniciar
-direto o kernel assinado com a sua chave (o GRUB não participa, porque o GRUB 2.14 não carrega nada sob Secure Boot
-sem o `shim`). A linha de comando do kernel (na entrada do firmware) e o initramfs (na partição EFI) **não são assinados**: quem tem acesso físico ao disco pode alterá-los. Combine com disco cifrado e senha no firmware; assinar o initramfs (imagem unificada) fica para uma próxima versão. Guarde `/etc/lange/secureboot/` em local seguro. Testado no OVMF do QEMU, inclusive junto com disco cifrado (LUKS).
+`doas lange-secureboot enable` e reinicie; `doas lange-secureboot status` mostra o estado. Para cada um dos dois
+kernels mais novos o comando monta **uma imagem unificada (UKI)**: kernel + initramfs + linha de comando num único
+programa EFI, assinado com a sua chave e iniciado direto pelo firmware (o GRUB 2.14 não carrega nada sob Secure
+Boot sem `shim`, então ele não participa). Trocar qualquer byte da imagem, ou argumentos na entrada do firmware, não
+muda o que boota: o firmware recusa a imagem alterada e o *stub* ignora linhas de comando externas. A partição EFI
+fica montada **somente leitura**; só o `lange-secureboot` a abre para escrever. Guarde `/etc/lange/secureboot/` em
+local seguro. O que continua fora: quem consegue apagar as chaves no menu do firmware (**ponha uma senha no
+firmware**) e a raiz sem cifra (use `lange-install --encrypt`). Testado no OVMF do QEMU, junto com LUKS e TPM.
+
+**Desbloqueio pelo TPM 2.0 (opcional, disco cifrado):** com o Secure Boot ligado, `doas lange-secureboot tpm-seal`
+guarda no TPM uma chave extra do disco, atrelada ao estado do Secure Boot (PCR 7). Nos boots seguintes o disco abre
+sozinho; se o estado mudar (Secure Boot desligado, chaves trocadas, outro sistema), o TPM não libera nada e o
+initramfs pede a senha de sempre, que continua válida. `doas lange-secureboot tpm-forget` desfaz. Testado com TPM
+virtual (`swtpm`); em hardware real depende do TPM e do firmware.
 
 **Servidor de arquivos:** o Samba (SMB3, assinatura obrigatória, sem convidado) e o NFSv4 vêm com a porta **fechada**
 pelo firewall; abra só para a sua rede, ex.: `doas lange-firewall allow 445/tcp samba --from 192.168.0.0/24`.

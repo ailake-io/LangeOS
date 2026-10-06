@@ -19,5 +19,7 @@ case "$PANEL" in
     *) ${PANEL_CMD:-$PANEL} >/dev/null 2>&1 & ;;
 esac
 [ "$1" = --visuals ] && exit 0
+# sound (gaming edition): PipeWire with the PulseAudio compatibility server, when installed
+for d in pipewire wireplumber pipewire-pulse; do command -v "$d" >/dev/null 2>&1 && ! pgrep -x -u "$(id -u)" "$d" >/dev/null 2>&1 && { "$d" >/dev/null 2>&1 & }; done
 [ "$AUTOSTART_TERMINAL" = yes ] && lange-terminal >/dev/null 2>&1 &
 wait

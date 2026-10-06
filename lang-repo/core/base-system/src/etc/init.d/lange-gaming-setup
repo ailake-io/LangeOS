@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+# First boot of the gaming edition: finish installing Steam if the installer could not (no network then).
+description="Install Steam (Flatpak) on the gaming edition, retried until it works"
+depend() { need net; after chronyd; }
+start() {
+    [ -e /var/lib/lange/gaming-setup.done ] && { rc-update del lange-gaming-setup default >/dev/null 2>&1; return 0; }
+    ebegin "Installing Steam in the background (log: /var/log/lange-gaming-setup.log)"
+    start-stop-daemon --start --background --make-pidfile --pidfile /run/lange-gaming-setup.pid --exec /usr/sbin/lange-gaming-setup
+    eend 0
+}

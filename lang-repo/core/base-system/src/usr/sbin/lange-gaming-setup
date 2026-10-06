@@ -1,0 +1,38 @@
+#!/bin/sh
+# lange-gaming-setup: install Steam (Flatpak, from Flathub) for every user of the gaming edition.
+#   lange-gaming-setup            install now (idempotent; resumes if it was interrupted)
+#   lange-gaming-setup --status   done | installing | pending
+# Run by lange-install at the end of the gaming installation (best effort) and, as a safety net, by the
+# lange-gaming-setup service at first boot, which retries until it works. Needs a network (about 1.5 GB).
+# Steam is a 32-bit glibc program: it cannot run on musl directly, so it lives in its Flatpak runtime.
+DONE=/var/lib/lange/gaming-setup.done; LOG=/var/log/lange-gaming-setup.log; PENDING=/usr/local/share/applications/lange-steam-pending.desktop
+APP=com.valvesoftware.Steam
+[ "$1" = --status ] && { if [ -e "$DONE" ]; then echo done; elif pgrep -f 'flatpak install' >/dev/null 2>&1; then echo installing; else echo pending; fi; exit 0; }
+[ "$(id -u)" = 0 ] || { echo "run as root: doas lange-gaming-setup"; exit 1; }
+command -v flatpak >/dev/null || { echo "flatpak is not installed"; exit 1; }
+mkdir -p /var/lib/lange /usr/local/share/applications
+[ -e "$DONE" ] && { echo "Steam is already installed"; exit 0; }
+# until Steam is in place the menu shows a "Steam" entry that follows the installation
+cat > "$PENDING" <<E
+[Desktop Entry]
+Type=Application
+Name=Steam
+Comment=Steam is being installed; click to follow the progress
+Exec=lange-steam
+Icon=applications-games
+Categories=Game;
+Terminal=false
+E
+# Steam Input (controllers) needs /dev/uinput, loaded on every boot
+mkdir -p /etc/local.d; printf '#!/bin/sh\nmodprobe uinput 2>/dev/null\n' > /etc/local.d/50-uinput.start; chmod 755 /etc/local.d/50-uinput.start; modprobe uinput 2>/dev/null
+{
+    echo "== $(date) lange-gaming-setup"
+    flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || exit 1
+    flatpak install --system --noninteractive -y flathub "$APP" || exit 1
+} >> "$LOG" 2>&1
+if flatpak info --system "$APP" >/dev/null 2>&1; then
+    touch "$DONE"; rm -f "$PENDING"
+    echo "Steam installed (Flathub, $APP)"
+else
+    echo "Steam installation did not finish; see $LOG (it is retried at the next boot)"; exit 1
+fi

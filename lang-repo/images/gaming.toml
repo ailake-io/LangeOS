@@ -1,5 +1,6 @@
 # Desktop + gaming stack: Mesa/Vulkan (AMD radv, Intel anv, llvmpipe fallback), PipeWire, SDL2,
-# RetroArch, native games, Flatpak (for Steam/Proton, 32-bit runtimes come from Flatpak).
+# RetroArch, native games, Flatpak. Steam (32-bit glibc) is installed from Flathub by lange-gaming-setup: at the
+# end of lange-install, or at the first boot when there was no network.
 # No gamemode: not packaged in Alpine v3.22.
 kind = "qcow2"
 include = ["basics"]
@@ -14,4 +15,4 @@ apk = ["iwd", "iwd-openrc", "openresolv", "wireless-regdb", "linux-firmware-inte
   "pipewire", "wireplumber", "pipewire-pulse", "pipewire-alsa", "alsa-utils",
   "sdl2", "retroarch", "luanti", "openttd", "mangohud", "steam-devices", "flatpak",
 ]
-services = ["sysinit:udev", "sysinit:udev-trigger", "default:dbus", "default:seatd", "default:iwd", "default:chronyd", "default:lange-firewall"]
+services = ["sysinit:udev", "sysinit:udev-trigger", "default:dbus", "default:seatd", "default:iwd", "default:chronyd", "default:lange-firewall", "default:lange-gaming-setup"]

@@ -1,21 +1,26 @@
 #!/bin/sh
 # lange-secureboot: UEFI Secure Boot with YOUR OWN keys (no Microsoft key, no shim, no GRUB in the chain).
-#   lange-secureboot status    Secure Boot / Setup Mode state, signed files, firmware boot entries
-#   lange-secureboot enable    create keys, sign the kernels, enroll the keys (firmware must be in Setup Mode)
-#   lange-secureboot sign      re-sign and republish the kernels (run after a kernel update; lange-update-grub does it)
+#   lange-secureboot status    Secure Boot / Setup Mode state, signed images, firmware boot entries
+#   lange-secureboot enable    create keys, build + sign the boot images, enroll the keys (firmware in Setup Mode)
+#   lange-secureboot sign      rebuild and re-sign the boot images (run after a kernel update; lange-update-grub does it)
+#   lange-secureboot tpm-seal  (encrypted root + TPM 2.0) unlock the disk by itself while Secure Boot state is unchanged
+#   lange-secureboot tpm-forget undo tpm-seal
 #   lange-secureboot disable   remove the firmware boot entries (GRUB boots again once Secure Boot is off)
-# Needs: doas lange-stack install secureboot   (sbsigntool, efitools, openssl, efibootmgr)
-# How it works: the Linux kernel is itself an EFI program. The firmware only runs it when it is signed with your
-# db key, and it then locks itself down (no unsigned modules, no /dev/mem, no kexec). The kernel and initramfs are
-# copied to the EFI partition and the firmware boots them directly through boot entries (efibootmgr): GRUB cannot
-# be used because GRUB 2.14 refuses to load anything under Secure Boot without shim or its own PGP keys.
-# Limit: the kernel command line lives in the firmware boot entry and is not signed; anyone who can change firmware
-# variables can change it. Combine with an encrypted root (lange-install --encrypt) and a firmware password.
-D=/etc/lange/secureboot; ESPD=/boot/efi/EFI/LangeOS
+# Needs: doas lange-stack install secureboot   (sbsigntool, efitools, openssl, efibootmgr, binutils, systemd-efistub)
+# How it works: for each of the two newest kernels it builds ONE unified kernel image (UKI): the Linux kernel, the
+# initramfs and the kernel command line glued into a single EFI program with the systemd EFI stub, signed with your
+# db key and copied to the EFI partition. The firmware runs it only if the signature matches, so the kernel, the
+# initramfs AND the command line are all covered: changing any byte (or the command line stored in the firmware
+# entry) cannot change what boots. Under Secure Boot the stub ignores command lines passed from outside. The kernel
+# then locks itself down (no unsigned modules, no /dev/mem, no kexec). GRUB is not used: GRUB 2.14 refuses to load
+# anything under Secure Boot without shim.
+# Not covered: someone who can write the EFI variables or clear the Secure Boot keys at the firmware menu (set a
+# firmware password), and the root filesystem (encrypt it: lange-install --encrypt, optionally lange-secureboot tpm-seal).
+D=/etc/lange/secureboot; ESPD=/boot/efi/EFI/LangeOS; STUB=/usr/lib/systemd/boot/efi/linuxx64.efi.stub
 GUID=$(cat "$D/guid" 2>/dev/null)
-die() { echo "lange-secureboot: $*" >&2; exit 1; }
+die() { echo "lange-secureboot: $*" >&2; esp_ro 2>/dev/null; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root (doas lange-secureboot ...)"
-need() { for t in "$@"; do command -v "$t" >/dev/null || die "missing $t (doas lange-stack install secureboot)"; done; }
+need() { for _n in "$@"; do command -v "$_n" >/dev/null || die "missing $_n (doas lange-stack install secureboot)"; done; }   # not "t": callers keep a temp dir in $t
 efivar() { cat "/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c" 2>/dev/null | od -An -tu1 | awk '{print $NF}'; }
 state() {
     [ -d /sys/firmware/efi ] || { echo "not booted in UEFI mode"; return 1; }
@@ -42,30 +47,58 @@ signfile() {   # sign in place (a fresh kernel or GRUB image is always unsigned;
 }
 sign() {
     [ -e "$D/db.key" ] || die "no keys yet: run lange-secureboot enable"
-    for k in /boot/vmlinuz-*; do [ -e "$k" ] && signfile "$k"; done
     publish
 }
-# copy the two newest signed kernels (and their initramfs) to the EFI partition and point the firmware at them
+# the EFI partition is mounted read-only in normal use: open it only while we write
+esp_rw() { ESP_WAS_RO=; if awk '$2=="/boot/efi" {print $4}' /proc/mounts | grep -q '^ro\b\|,ro\b'; then ESP_WAS_RO=1; mount -o remount,rw /boot/efi || die "cannot remount /boot/efi read-write"; fi; }
+esp_ro() { [ -n "$ESP_WAS_RO" ] && mount -o remount,ro /boot/efi 2>/dev/null; return 0; }
+# one signed UKI per kernel: kernel + initramfs + command line, built with the systemd EFI stub
+build_uki() {
+    v=$1; out=$2; cmd=$3; t=$(mktemp -d "${TMPDIR:-/tmp}/uki.XXXXXX") || die "mktemp failed"
+    [ -r "$STUB" ] || die "EFI stub not found ($STUB): doas apk add systemd-efistub"
+    need objcopy sbsign
+    printf '%s' "$cmd" > "$t/cmdline"
+    printf 'NAME=LangeOS\nID=langeos\nPRETTY_NAME="LangeOS %s"\nVERSION_ID=%s\n' "$v" "$v" > "$t/osrel"
+    # the new sections go right after the last section of the stub, 4 KiB aligned (what ukify does); the addresses
+    # in the section table already include the image base
+    need objdump
+    end=$(objdump -h "$STUB" | { e=0; while read -r idx name size vma rest; do case "$idx" in [0-9]*) x=$((0x$vma + 0x$size)); [ $x -gt $e ] && e=$x ;; esac; done; echo $e; })
+    [ "${end:-0}" -gt 0 ] || { rm -rf "$t"; die "cannot read the sections of $STUB"; }
+    al() { echo $(( ($1 + 4095) / 4096 * 4096 )); }
+    pos=$(al "$end"); set --
+    for sec in osrel cmdline; do
+        set -- "$@" --add-section ".$sec=$t/$sec" --change-section-vma ".$sec=$(printf '0x%x' "$pos")"; pos=$(al $((pos + $(stat -c %s "$t/$sec"))))
+    done
+    set -- "$@" --add-section ".linux=/boot/vmlinuz-$v" --change-section-vma ".linux=$(printf '0x%x' "$pos")"; pos=$(al $((pos + $(stat -c %s "/boot/vmlinuz-$v"))))
+    [ -e "/boot/initramfs-$v.img" ] && set -- "$@" --add-section ".initrd=/boot/initramfs-$v.img" --change-section-vma ".initrd=$(printf '0x%x' "$pos")"
+    objcopy "$@" "$STUB" "$t/uki.efi" || { rm -rf "$t"; die "objcopy failed for $v"; }
+    sbsign --key "$D/db.key" --cert "$D/db.crt" --output "$out.new" "$t/uki.efi" >/dev/null 2>&1 || { rm -rf "$t" "$out.new"; die "could not sign the image for $v"; }
+    mv "$out.new" "$out"; rm -rf "$t"
+}
+# build the two newest UKIs and point the firmware at them
 publish() {
     need efibootmgr
     mountpoint -q /boot/efi || die "/boot/efi is not mounted"
     state >/dev/null || die "boot in UEFI mode first"
     set -- $(ls /boot/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V -r | head -n 2)
     [ $# -gt 0 ] || die "no kernels in /boot"
+    esp_rw
     mkdir -p "$ESPD"
-    base=$(tr ' ' '\n' < /proc/cmdline | grep -v -E '^(initrd=|BOOT_IMAGE=)' | tr '\n' ' ')
+    # the command line is read from the running system (when booted from a UKI this is the signed one)
+    base=$(tr ' ' '\n' < /proc/cmdline | grep -v -E '^(initrd=|BOOT_IMAGE=)' | tr '\n' ' ' | sed 's/ *$//')
     src=$(awk '$2=="/boot/efi" {print $1}' /proc/mounts | head -n1); sb=$(basename "$src")
     part=$(cat "/sys/class/block/$sb/partition"); disk=/dev/$(basename "$(readlink -f "/sys/class/block/$sb/..")")
     for e in $(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} LangeOS.*/\1/p'); do efibootmgr -B -b "$e" >/dev/null; done
-    rm -f "$ESPD"/vmlinuz-*.efi "$ESPD"/initramfs-*.img
     list=""; for v in "$@"; do list="$v $list"; done   # oldest first: each new entry goes to the front of the boot order
-    for v in $list; do
-        cp "/boot/vmlinuz-$v" "$ESPD/vmlinuz-$v.efi"
-        args=$base; if [ -e "/boot/initramfs-$v.img" ]; then cp "/boot/initramfs-$v.img" "$ESPD/initramfs-$v.img"; args="$args initrd=\\EFI\\LangeOS\\initramfs-$v.img"; fi
-        efibootmgr -c -d "$disk" -p "$part" -L "LangeOS $v" -l "\\EFI\\LangeOS\\vmlinuz-$v.efi" -u "$args" >/dev/null || die "could not create the boot entry for $v"
-        echo "boot entry: LangeOS $v"
+    rm -f "$ESPD"/vmlinuz-*.efi "$ESPD"/initramfs-*.img   # leftovers from the previous layout
+    keep=""; for v in $list; do
+        build_uki "$v" "$ESPD/langeos-$v.efi" "$base"; keep="$keep langeos-$v.efi"
+        efibootmgr -c -d "$disk" -p "$part" -L "LangeOS $v" -l "\\EFI\\LangeOS\\langeos-$v.efi" >/dev/null || die "could not create the boot entry for $v"
+        echo "boot image: LangeOS $v (kernel + initramfs + command line, signed)"
     done
-    sync   # the signatures and copies must be on disk before the next boot (the firmware refuses unsigned files)
+    for f in "$ESPD"/langeos-*.efi; do [ -e "$f" ] || continue; case " $keep " in *" $(basename "$f") "*) ;; *) rm -f "$f" ;; esac; done
+    sync   # the images must be on disk before the next boot (the firmware refuses unsigned files)
+    esp_ro
 }
 enroll() {
     need cert-to-efi-sig-list sign-efi-sig-list efi-updatevar
@@ -79,10 +112,50 @@ enroll() {
     efi-updatevar -f db.auth db && efi-updatevar -f KEK.auth KEK && efi-updatevar -f PK.auth PK || die "enrolling the keys failed"
     echo "keys enrolled. Reboot: Secure Boot will be on."
 }
+# bind the disk key to the Secure Boot state in the TPM: the root unlocks by itself only while the firmware still
+# reports Secure Boot ON with YOUR keys (PCR 7); otherwise the initramfs asks for the passphrase as before
+tpm_seal() {
+    need tpm2_createprimary tpm2_createpolicy tpm2_create tpm2_pcrread tpm2_load tpm2_unseal cryptsetup
+    [ -e /dev/tpmrm0 ] || die "no TPM 2.0 found (/dev/tpmrm0)"
+    [ -r /etc/lange/crypt ] || die "the root is not encrypted (lange-install --encrypt)"
+    state >/dev/null || die "boot in UEFI mode first"
+    [ "$(efivar SecureBoot)" = 1 ] || die "Secure Boot must be ON first (the key is bound to its state): enable it, reboot, run tpm-seal"
+    DEV=$(findfs "$(cat /etc/lange/crypt)") || die "cannot find the encrypted partition"
+    t=$(mktemp -d "${TMPDIR:-/tmp}/tpm.XXXXXX") || exit 1; trap 'rm -rf "$t"' EXIT
+    K=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'); printf '%s' "$K" > "$t/key"; chmod 600 "$t/key"
+    echo "Enter the CURRENT disk passphrase to add the TPM key (it stays valid as a fallback):"
+    # the key is 256 random bits: a memory-hard KDF adds nothing and would not even fit in the initramfs
+    cryptsetup luksAddKey --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --hash sha256 "$DEV" "$t/key" || die "could not add the key slot"
+    export TPM2TOOLS_TCTI=device:/dev/tpmrm0
+    tpm2_createprimary -Q -C o -c "$t/prim.ctx" || die "TPM: createprimary failed"
+    tpm2_pcrread -Q sha256:7 -o "$t/pcr7.bin" && tpm2_createpolicy -Q --policy-pcr -l sha256:7 -f "$t/pcr7.bin" -L "$t/pol.dat" || die "TPM: policy failed"
+    tpm2_create -Q -C "$t/prim.ctx" -L "$t/pol.dat" -i "$t/key" -u "$t/seal.pub" -r "$t/seal.priv" || die "TPM: seal failed"
+    tpm2_load -Q -C "$t/prim.ctx" -u "$t/seal.pub" -r "$t/seal.priv" -c "$t/seal.ctx" && tpm2_unseal -c "$t/seal.ctx" -p pcr:sha256:7 > "$t/check" 2>/dev/null && cmp -s "$t/check" "$t/key" || die "TPM: the sealed key does not unseal here: nothing was changed on the TPM side"
+    install -d -m 700 /etc/lange/tpm; install -m 600 "$t/seal.pub" "$t/seal.priv" /etc/lange/tpm/
+    rm -rf "$t"; K=""   # the plain key must not outlive this point
+    for v in $(ls /boot/vmlinuz-* | sed 's|.*/vmlinuz-||'); do lange-mkinitramfs "$v" || die "initramfs rebuild failed"; done
+    publish
+    echo "TPM seal done. The next boot unlocks the disk by itself; if the Secure Boot state ever changes, the passphrase is asked."
+}
+tpm_forget() {
+    need cryptsetup tpm2_createprimary tpm2_load tpm2_unseal
+    [ -r /etc/lange/tpm/seal.pub ] || die "nothing is sealed"
+    DEV=$(findfs "$(cat /etc/lange/crypt)") || die "cannot find the encrypted partition"
+    t=$(mktemp -d "${TMPDIR:-/tmp}/tpm.XXXXXX") || exit 1; trap 'rm -rf "$t"' EXIT
+    export TPM2TOOLS_TCTI=device:/dev/tpmrm0
+    if tpm2_createprimary -Q -C o -c "$t/prim.ctx" && tpm2_load -Q -C "$t/prim.ctx" -u /etc/lange/tpm/seal.pub -r /etc/lange/tpm/seal.priv -c "$t/seal.ctx" && tpm2_unseal -c "$t/seal.ctx" -p pcr:sha256:7 > "$t/key" 2>/dev/null; then
+        cryptsetup luksRemoveKey "$DEV" "$t/key" || echo "warning: the TPM key slot could not be removed (remove it with cryptsetup luksRemoveKey)"
+    else echo "warning: the key cannot be unsealed in this state; remove the extra key slot by hand (cryptsetup luksDump)"; fi
+    rm -rf /etc/lange/tpm
+    for v in $(ls /boot/vmlinuz-* | sed 's|.*/vmlinuz-||'); do lange-mkinitramfs "$v"; done
+    publish; echo "TPM seal removed: the passphrase is asked at every boot again."
+}
 case "$1" in
-    status) state; for f in /boot/vmlinuz-* "$ESPD"/vmlinuz-*.efi; do [ -e "$f" ] || continue; if sbverify --cert "$D/db.crt" "$f" >/dev/null 2>&1; then echo "  signed    $f"; else echo "  UNSIGNED  $f"; fi; done; efibootmgr 2>/dev/null | grep LangeOS | sed 's/^/  firmware: /' ;;
+    status) state; for f in "$ESPD"/langeos-*.efi; do [ -e "$f" ] || continue; if sbverify --cert "$D/db.crt" "$f" >/dev/null 2>&1; then echo "  signed    $f"; else echo "  UNSIGNED  $f"; fi; done; efibootmgr 2>/dev/null | grep LangeOS | sed 's/^/  firmware: /' ;;
     enable) mkkeys; sign; enroll; touch "$D/enabled" ;;
     sign) sign ;;
+    tpm-seal) tpm_seal ;;
+    tpm-forget) tpm_forget ;;
     disable) need efibootmgr; rm -f "$D/enabled"; for e in $(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} LangeOS.*/\1/p'); do efibootmgr -B -b "$e" >/dev/null; done; echo "firmware entries removed: GRUB boots again once Secure Boot is off (firmware menu)." ;;
     *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

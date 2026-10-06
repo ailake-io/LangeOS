@@ -1,0 +1,9 @@
+#!/bin/sh
+# Steam launcher: starts it when installed, otherwise shows how the installation is going.
+APP=com.valvesoftware.Steam
+if flatpak info "$APP" >/dev/null 2>&1; then exec flatpak run "$APP" "$@"; fi
+st=$(lange-gaming-setup --status 2>/dev/null)
+msg="Steam is not installed yet (status: ${st:-pending}). It downloads about 1.5 GB through Flatpak.
+Progress: tail -f /var/log/lange-gaming-setup.log     Start it now: doas lange-gaming-setup"
+if [ -t 1 ]; then echo "$msg"; exec tail -n 20 -f /var/log/lange-gaming-setup.log; fi
+exec lange-terminal sh -c "echo '$msg'; [ -e /var/log/lange-gaming-setup.log ] && tail -n 20 -f /var/log/lange-gaming-setup.log || sleep 3600"

@@ -157,7 +157,7 @@ cat > "$TARGET/etc/fstab" <<EOF
 # pass 0: the kernel mounts the root read-write, so boot-time fsck must not touch it (ext4 is journaled)
 UUID=$ROOTUUID  /          $FS      $MOPT  0 0
 ${BOOTUUID:+UUID=$BOOTUUID   /boot      ext4      defaults,noatime                    0 0
-}UUID=$ESPUUID   /boot/efi  vfat      umask=0077,noatime                  0 0
+}UUID=$ESPUUID   /boot/efi  vfat      umask=0077,noatime,ro               0 0
 proc            /proc      proc      nosuid,nodev,noexec,hidepid=2       0 0
 sysfs           /sys       sysfs     nosuid,nodev,noexec                 0 0
 devtmpfs        /dev       devtmpfs  nosuid,mode=0755                    0 0
@@ -244,6 +244,10 @@ if [ "$ED" != base ]; then
             [ -n "$svc" ] || continue
             mkdir -p "$TARGET/etc/runlevels/$lvl"; ln -sf "/etc/init.d/$svc" "$TARGET/etc/runlevels/$lvl/$svc"
         done < "$EDDIR/$ED.services"
+        if [ "$ED" = gaming ]; then   # Steam comes with the gaming edition: installed now, or at the first boot if this fails
+            say "Installing Steam (Flatpak from Flathub, about 1.5 GB: the longest step)..."
+            chroot "$TARGET" /usr/sbin/lange-gaming-setup || say "note: Steam could not be installed now; the first boot retries it (needs a network)"
+        fi
     else
         say "warning: the $ED package set could not be installed (no network?). The base system is installed;"
         say "         after the first boot run: apk add \$(cat $EDDIR/$ED.apk)"

@@ -1,10 +1,12 @@
 DESCRIPTION="UEFI Secure Boot with your own keys (signed kernel booted straight by the firmware, kernel lockdown)"
 CATEGORY=security
-APK="sbsigntool efitools openssl efibootmgr"
-SIZE_HINT="~3 MB"
+APK="sbsigntool efitools openssl efibootmgr binutils systemd-efistub tpm2-tools tpm2-tss-tcti-device"
+SIZE_HINT="~13 MB (binutils is the large part)"
 NOTES="UEFI only. Put the firmware in Setup Mode (clear the Secure Boot keys), then:
-  doas lange-secureboot enable      creates keys, signs the kernels, adds firmware boot entries, enrolls the keys
+  doas lange-secureboot enable      creates keys, builds + signs one unified kernel image per kernel, enrolls the keys
   doas reboot                        Secure Boot is now on;  doas lange-secureboot status
-Kernel updates are signed and republished automatically by lange-update-grub. Keep /etc/lange/secureboot/ backed up offline.
-The kernel command line is stored in the firmware entry and is not signed: pair it with an encrypted root
-(lange-install --encrypt) and a firmware password."
+Kernel updates rebuild and sign the images automatically (lange-update-grub). Keep /etc/lange/secureboot/ safe.
+The kernel, the initramfs and the command line are all inside the signed image. Set a firmware password (it
+decides who can clear the keys) and encrypt the root (lange-install --encrypt).
+With an encrypted root and a TPM 2.0:  doas lange-secureboot tpm-seal   (the disk opens by itself while Secure Boot
+is unchanged; the passphrase stays valid; undo with tpm-forget)."

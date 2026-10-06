@@ -49,6 +49,9 @@ steps = [
     # Visible console on UEFI machines (VirtualBox/VMware/Hyper-V EFI, real PCs): there is no VGA text mode there,
     # only the firmware framebuffer. efifb + fbcon is ~200 KB; BIOS machines keep using the VGA text console.
     "scripts/config --enable FB --enable FB_EFI --enable FRAMEBUFFER_CONSOLE --enable FRAMEBUFFER_CONSOLE_DETECT_PRIMARY --enable FONTS --enable FONT_8x16 --disable SYSFB_SIMPLEFB",
+    # TPM 2.0 (built in: the initramfs has no modules): lets lange-secureboot tpm-seal bind the disk key to the
+    # Secure Boot state. /dev/tpmrm0 comes from the resource manager.
+    "scripts/config --enable TCG_TPM --enable TCG_TIS --enable TCG_CRB --enable HW_RANDOM_TPM",
     "command -v zstd >/dev/null && scripts/config --enable KERNEL_ZSTD || true",
     "[ -z \"$FEATURE_FLAGS\" ] || scripts/config $FEATURE_FLAGS",
     "make olddefconfig",
