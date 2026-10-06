@@ -11,9 +11,12 @@ Duas ISOs, para dois usos. Ambas são **live + instalador** e ficam pequenas de 
 Requisitos mínimos da máquina (ou VM): 1 GB de RAM (server) / 2 GB (desktop), 4 GB de disco (server) / 8 GB
 (desktop), **rede com DHCP** (as edições são baixadas durante a instalação).
 
-> A ISO é para **x86_64**. Raspberry Pi tem imagem própria (`pi`, beta, só testada em QEMU).
+> A ISO é para **x86_64**. Raspberry Pi tem imagem própria (`pi`, beta, só testada em QEMU; seção 9).
 
-## 1. VirtualBox (passo a passo)
+**O que foi testado:** tudo abaixo foi verificado em **QEMU/KVM** (BIOS e UEFI). **VirtualBox e hardware real não
+foram testados**: a seção 1 foi escrita a partir das configurações padrão do VirtualBox e pode precisar de ajuste.
+
+## 1. VirtualBox (passo a passo, não testado)
 
 1. **Nova máquina** → Nome `LangeOS`, ISO: a ISO escolhida, Tipo `Linux`, Versão `Other Linux (64-bit)`.
    Marque **Skip Unattended Installation**.
@@ -43,10 +46,11 @@ No live não existe senha padrão. O console pede para criar uma conta:
    - **Filesystem** da partição do sistema: `ext4` (padrão), `xfs`, `btrfs` (zstd) ou `f2fs`.
    - **Edição**: `base` (mínimo), `server`, `desktop` ou `gaming`. `desktop` e `gaming` só na ISO desktop.
      Com `base` você instala o resto depois; o sistema bota igual.
-   - **Criptografia**: `y` cifra o sistema com **LUKS2**. Baixa o `cryptsetup` pela rede, pede uma senha (duas
-     vezes) e depois **a cada boot**; sem a senha não há recuperação. Cria uma partição `/boot` de 512 MiB sem cifra.
    - **Disco**: a lista aparece (ex.: `/dev/sda`). Digite o nome do disco **e depois repita para confirmar**.
      **Todos os dados do disco são apagados.**
+   - **Criptografia**: `y` cifra o sistema com **LUKS2**. Baixa o `cryptsetup` pela rede, pede uma senha (duas
+     vezes) e depois **a cada boot** (o pedido aparece na tela); sem a senha não há recuperação. Cria uma partição
+     `/boot` de 512 MiB sem cifra.
 4. Ele particiona (GPT: BIOS boot 1 MiB, EFI 256 MiB, resto = raiz; com `--encrypt` entra um `/boot` de 512 MiB e a raiz fica dentro do LUKS), formata, copia o sistema, instala o GRUB
    (BIOS e UEFI) e, se escolheu uma edição, baixa os pacotes dela pela rede.
 5. Ao ver `Installed.`, desligue a VM, **remova a ISO** do leitor e inicie de novo.
@@ -78,12 +82,22 @@ doas lange-update             # atualizações: você escolhe; as de segurança 
 doas lang get <pacote>        # pacote binário do repositório assinado
 ```
 
-Mais segurança, opcional:
+Mais segurança e serviços, opcionais:
 
 ```sh
-doas lange-stack install secureboot     # Secure Boot com as suas chaves (UEFI): doas lange-secureboot enable
+doas lange-stack install secureboot     # Secure Boot com as suas chaves (só UEFI)
 doas lange-stack install samba          # servidor de arquivos (ou nfs); a porta só abre se você mandar
+doas lange-stack install kof            # linguagem Kof (veja KOF.md)
 ```
+
+**Secure Boot:** ponha o firmware em *Setup Mode* (apague as chaves do Secure Boot no menu do firmware), depois
+`doas lange-secureboot enable` e reinicie; `doas lange-secureboot status` mostra o estado. O firmware passa a iniciar
+direto o kernel assinado com a sua chave (o GRUB não participa, porque o GRUB 2.14 não carrega nada sob Secure Boot
+sem o `shim`). A linha de comando do kernel fica na entrada do firmware e não é assinada: combine com disco cifrado
+e senha no firmware. Guarde `/etc/lange/secureboot/` em local seguro. Testado só no OVMF do QEMU.
+
+**Servidor de arquivos:** Samba (SMB3, assinatura obrigatória, sem convidado) e NFSv4 vêm com a porta **fechada**
+pelo firewall; abra só para a sua rede, ex.: `doas lange-firewall allow 445/tcp samba --from 192.168.0.0/24`.
 
 Mais detalhes: [STACKS.md](STACKS.md) (frameworks), [UPDATES.md](UPDATES.md) (atualizações).
 
@@ -139,3 +153,11 @@ podman run --rm --user nobody --read-only --cap-drop ALL --security-opt no-new-p
 Rode como `nobody` e com o sistema de arquivos só de leitura. O `wget` do busybox não valida TLS: para HTTPS use
 um programa com TLS próprio (os certificados estão em `/etc/ssl/certs`). Apps Rust estáticos: copie o binário
 para a imagem mini (ou para `scratch` junto com os certificados).
+
+## 9. Raspberry Pi (beta)
+
+`lang image build --target pi --lang-bin <lang aarch64> --out pi.img` gera uma imagem de SD (~110 MB) com o **kernel
+próprio** `linux-kernel-aarch64` (mainline 6.18, cross-compilado) e o firmware do Raspberry Pi. Grave com
+`dd if=pi.img of=/dev/sdX bs=4M conv=fsync` (confira o dispositivo!). **Só foi testada em QEMU** (`-M virt`): o kernel
+e o sistema aarch64 bootam até o login. Pi 3, 4 e Zero 2 W são o alvo; o Pi 5 usa o mesmo kernel e é experimental.
+Não há teste em hardware real.

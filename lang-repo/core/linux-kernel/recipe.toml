@@ -44,6 +44,8 @@ steps = [
     # lockdown engages by itself when the firmware booted us with Secure Boot; modules are signed by an
     # ephemeral build key (MODULE_SIG, not forced) so lockdown still lets udev load them.
     "scripts/config --enable MD --enable BLK_DEV_DM --enable DM_CRYPT --enable CRYPTO_XTS --enable CRYPTO_AES_NI_INTEL --enable CRYPTO_USER_API_SKCIPHER --enable CRYPTO_USER_API_HASH --enable CRYPTO_ESSIV --enable CRYPTO_SHA256 --enable SECURITY --enable SECURITY_LOCKDOWN_LSM --enable SECURITY_LOCKDOWN_LSM_EARLY --enable LOCK_DOWN_IN_EFI_SECURE_BOOT --enable MODULE_SIG --enable MODULE_SIG_ALL --enable MODULE_SIG_SHA512 --enable EFI_STUB --module EFIVAR_FS",
+    # NFS server (loaded on demand by nfs-utils): NFSv4 only is what lange-stack nfs configures
+    "scripts/config --module NFSD --enable NFSD_V4 --enable NFS_V4 --module NFS_FS --enable EXPORTFS",
     "command -v zstd >/dev/null && scripts/config --enable KERNEL_ZSTD || true",
     "[ -z \"$FEATURE_FLAGS\" ] || scripts/config $FEATURE_FLAGS",
     "make olddefconfig",

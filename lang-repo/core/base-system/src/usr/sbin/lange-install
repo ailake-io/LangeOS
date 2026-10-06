@@ -231,9 +231,10 @@ if [ "$ED" != base ]; then
             n=$(basename "$l"); case $(readlink "$l") in */$n) ;; *) continue ;; esac
             pkg=$(chroot "$TARGET" apk info -W "/sbin/$n" 2>/dev/null | sed -n 's/.* is owned by //p'); [ -n "$pkg" ] || pkg=$(chroot "$TARGET" apk info -W "/bin/$n" 2>/dev/null | sed -n 's/.* is owned by //p')
             [ -n "$pkg" ] || continue
-            d=$TARGET/tmp/lfix; rm -rf "$d"; mkdir -p "$d"
-            chroot "$TARGET" apk fetch --no-cache -o /tmp/lfix "$(printf '%s' "$pkg" | sed 's/-[0-9][0-9A-Za-z._]*-r[0-9]*$//')" >/dev/null 2>&1   # apk fetch wants the name, not name-version
-            for a in "$d"/*.apk; do [ -e "$a" ] && tar -xzf "$a" -C "$d" 2>/dev/null || tar -xzif "$a" -C "$d" 2>/dev/null; done
+            d=$(mktemp -d "$TARGET/tmp/lfix.XXXXXX") || continue   # private directory, not a predictable name
+            # apk fetch checks the package signature against the installed keys; extract only the one file we need
+            chroot "$TARGET" apk fetch --no-cache -o "${d#"$TARGET"}" "$(printf '%s' "$pkg" | sed 's/-[0-9][0-9A-Za-z._]*-r[0-9]*$//')" >/dev/null 2>&1   # apk fetch wants the name, not name-version
+            for a in "$d"/*.apk; do [ -e "$a" ] && { tar -xzf "$a" -C "$d" "sbin/$n" "bin/$n" "usr/sbin/$n" "usr/bin/$n" 2>/dev/null || tar -xzif "$a" -C "$d" "sbin/$n" "bin/$n" "usr/sbin/$n" "usr/bin/$n" 2>/dev/null; }; done
             f=$(find "$d" \( -path "*/sbin/$n" -o -path "*/bin/$n" \) -type f | head -n1)
             if [ -n "$f" ]; then rm -f "$l"; cp "$f" "$l"; chmod 755 "$l"; fi
             rm -rf "$d"
