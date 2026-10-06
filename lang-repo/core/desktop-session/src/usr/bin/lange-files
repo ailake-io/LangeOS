@@ -1,0 +1,4 @@
+#!/bin/sh
+# Opens the file manager chosen in desktop.conf (FILES=). Extra arguments (a folder) are passed through.
+eval "$(lange-theme env 2>/dev/null)"
+exec ${FILES:-pcmanfm} "$@"

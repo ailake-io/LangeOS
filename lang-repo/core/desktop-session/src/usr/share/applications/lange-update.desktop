@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Updates
+Comment=Check and install updates (security first)
+Exec=lange-terminal sh -c 'doas lange-update; exec sh'
+Icon=system-software-update
+Categories=System;
+Terminal=false

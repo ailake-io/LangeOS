@@ -31,6 +31,9 @@ doas lange-stack remove postgres      remove os pacotes exclusivos do stack (seu
 | Dados | `postgres`, `mariadb`, `valkey` (compatível com Redis), `memcached`, `nats`, `mosquitto` | nativo, só em `localhost`, ajustados à RAM |
 | Ciência de dados | `data-science` (NumPy, pandas, SciPy, scikit-learn, Matplotlib, statsmodels, Arrow, Jupyter) | nativo |
 | IA | `ai-ml` (ML clássico em CPU), `ai-llm` (llama.cpp compilado para a sua CPU), `ai-gpu` / `glibc` (PyTorch, TensorFlow, CUDA) | nativo / compilado / contêiner glibc |
+| Servidor de arquivos | `samba` (SMB3 obrigatório, sem convidado, assinatura exigida), `nfs` (só NFSv4, nada exportado até você listar) | nativo; porta fechada até `lange-firewall allow` para a sua LAN |
+| Segurança | `secureboot` (Secure Boot com as suas chaves: assina o GRUB e os kernels; o kernel entra em *lockdown*) | nativo, só UEFI |
+| Programas gráficos | `apps` (arquivos, editor, imagens, PDF, vídeo, mixer), `browser` (Firefox), `flatpak` (Flathub) | só nas edições com interface; aparecem no menu com ícone |
 | Blockchain | `blockchain-dev` (Node, Go, Rust), `bitcoin-node` (poda sozinho se o disco for pequeno), `ethereum-dev` (geth), `ipfs` (kubo) | nativo |
 
 ## Limites honestos

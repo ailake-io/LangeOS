@@ -4,6 +4,8 @@ if [ -z "$WAYLAND_DISPLAY" ] && [ "$(tty)" = /dev/tty1 ] && [ "$(id -u)" != 0 ] 
     mkdir -p -m 0700 "$XDG_RUNTIME_DIR"
     if [ -O "$XDG_RUNTIME_DIR" ]; then   # refuse a directory pre-created by someone else
         export XDG_RUNTIME_DIR XDG_SESSION_TYPE=wayland LIBSEAT_BACKEND=seatd
+        # programs from Flatpak and ~/.local show up in the launcher and the Applications menu
+        export XDG_DATA_DIRS="${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share:/usr/share"
         # software (pixman) rendering inside a hypervisor, the GPU renderer (Mesa) on real hardware
         if [ -z "$WLR_RENDERER" ] && grep -q hypervisor /proc/cpuinfo; then export WLR_RENDERER=pixman; fi
         exec labwc

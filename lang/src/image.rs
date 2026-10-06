@@ -3,7 +3,7 @@
 //! the result exceeds the target's `max_mb` (size regressions are build errors).
 
 use crate::db::{self, FileKind};
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,6 +36,37 @@ struct Manifest {
     /// OpenRC services to enable, as "<runlevel>:<service>" (e.g. "default:dropbear").
     #[serde(default)]
     services: Vec<String>,
+    /// Paths (relative to the image root) removed from the finished tree: a directory, a file, or
+    /// "dir/*.ext" / "dir/prefix*" (one `*`, last component only). Keeps development files out of runtime images.
+    #[serde(default)]
+    prune: Vec<String>,
+}
+
+/// Remove `prune` entries from the staged tree (never outside it).
+fn prune_tree(root: &Path, pats: &[String]) -> Result<()> {
+    for pat in pats {
+        ensure!(!pat.starts_with('/') && !pat.split('/').any(|c| c == ".."), "prune pattern '{pat}' must be a relative path without '..'");
+        let (dir, last) = pat.rsplit_once('/').unwrap_or(("", pat.as_str()));
+        let d = root.join(dir);
+        if let Some((pre, suf)) = last.split_once('*') {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if n.len() >= pre.len() + suf.len() && n.starts_with(pre) && n.ends_with(suf) {
+                    let p = e.path();
+                    if p.is_dir() && !p.is_symlink() { std::fs::remove_dir_all(&p)? } else { std::fs::remove_file(&p)? }
+                }
+            }
+        } else {
+            let p = d.join(last);
+            match std::fs::symlink_metadata(&p) {
+                Ok(m) if m.is_dir() => std::fs::remove_dir_all(&p)?,
+                Ok(_) => std::fs::remove_file(&p)?,
+                Err(_) => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 fn dir_size(p: &Path) -> u64 {
@@ -446,6 +477,7 @@ pub fn build(root: &Path, images: &Path, target: &str, out: Option<PathBuf>, pro
     embed_editions(images, &stage_dir, &m.editions)?;
     enable_services(&stage_dir, &m.services)?;
     provision(&stage_dir, prov)?;
+    prune_tree(&stage_dir, &m.prune)?;
     let kind = m.kind.as_deref().unwrap_or(target);
     let out = out.unwrap_or_else(|| PathBuf::from(format!("langeos-{target}.{}", match kind { "qcow2" => "qcow2", "iso" => "iso", "rpi" => "img", _ => "tar" })));
 
@@ -497,6 +529,22 @@ pub fn build(root: &Path, images: &Path, target: &str, out: Option<PathBuf>, pro
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prune_removes_dev_files_only_inside_the_tree() {
+        let d = std::env::temp_dir().join(format!("lang-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("usr/lib")).unwrap();
+        std::fs::create_dir_all(d.join("usr/include/sys")).unwrap();
+        std::fs::write(d.join("usr/lib/libc.a"), "a").unwrap();
+        std::fs::write(d.join("usr/lib/libc.so"), "so").unwrap();
+        std::fs::write(d.join("usr/include/sys/x.h"), "h").unwrap();
+        prune_tree(&d, &["usr/include".into(), "usr/lib/*.a".into(), "usr/missing".into()]).unwrap();
+        assert!(!d.join("usr/include").exists() && !d.join("usr/lib/libc.a").exists());
+        assert!(d.join("usr/lib/libc.so").exists(), "only the matching extension goes");
+        assert!(prune_tree(&d, &["../etc".into()]).is_err() && prune_tree(&d, &["/etc".into()]).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
 

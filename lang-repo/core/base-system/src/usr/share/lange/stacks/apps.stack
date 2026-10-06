@@ -1,0 +1,6 @@
+DESCRIPTION="Everyday graphical programs: files, text editor, images, PDF, video, volume mixer"
+CATEGORY=apps
+APK="pcmanfm mousepad imv zathura zathura-pdf-mupdf mpv pavucontrol"
+SIZE_HINT="~25 MB"
+NOTES="Each program shows up in the desktop menu (click LangeOS in the panel, or right-click the desktop,
+then Applications) with its icon, as soon as it is installed."

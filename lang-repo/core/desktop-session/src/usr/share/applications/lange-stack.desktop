@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Add software
+Comment=Databases, AI, containers, blockchain (lange-stack)
+Exec=lange-terminal sh -c 'doas lange-stack list; exec sh'
+Icon=system-software-install
+Categories=System;
+Terminal=false

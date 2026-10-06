@@ -10,7 +10,11 @@ set -- $(ls /boot/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V -r)
 ROOT=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^root=//p'); FS=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^rootfstype=//p')
 CONS=$(tr ' ' '\n' < /proc/cmdline | grep '^console=' | tr '\n' ' ')
 [ -n "$ROOT" ] || { echo "cannot read root= from /proc/cmdline"; exit 1; }
-OPTS="root=$ROOT ${FS:+rootfstype=$FS }rw ${CONS:-console=tty0 }init=/bin/busybox init"
+LUKS=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^lange.crypt=//p')   # encrypted root: the initramfs unlocks it
+OPTS="root=$ROOT ${LUKS:+lange.crypt=$LUKS }${FS:+rootfstype=$FS }rw ${CONS:-console=tty0 }init=/bin/busybox init"
+if [ -n "$LUKS" ]; then   # make sure every kernel in the menu has an initramfs
+    for v in "$@"; do [ -e "/boot/initramfs-$v.img" ] || lange-mkinitramfs "$v" || exit 1; done
+fi
 T=$(mktemp /boot/grub/grub.cfg.XXXXXX) || exit 1
 {
     echo 'serial --unit=0 --speed=115200'
@@ -22,10 +26,13 @@ T=$(mktemp /boot/grub/grub.cfg.XXXXXX) || exit 1
     for v in "$@"; do
         n=$((n + 1)); [ $n -gt $KEEP ] && break
         title="LangeOS $v"; [ $n -gt 1 ] && title="$title (previous)"
-        printf 'menuentry "%s" {\n    linux /boot/vmlinuz-%s %s\n}\n' "$title" "$v" "$OPTS"
+        printf 'menuentry "%s" {\n    linux /boot/vmlinuz-%s %s\n%s}\n' "$title" "$v" "$OPTS" "${LUKS:+    initrd /boot/initramfs-$v.img
+}"
     done
 } > "$T"
 chmod 644 "$T"; mv "$T" /boot/grub/grub.cfg
 # prune kernels (and their modules) beyond KEEP
-n=0; for v in "$@"; do n=$((n + 1)); [ $n -le $KEEP ] && continue; rm -f /boot/vmlinuz-$v /boot/System.map-$v /boot/config-$v; rm -rf /lib/modules/$v; done
+n=0; for v in "$@"; do n=$((n + 1)); [ $n -le $KEEP ] && continue; rm -f /boot/vmlinuz-$v /boot/initramfs-$v.img /boot/System.map-$v /boot/config-$v; rm -rf /lib/modules/$v; done
 echo "boot menu: $(echo "$@" | cut -d' ' -f1-$KEEP)"
+# Secure Boot: new kernels must be signed before the next boot
+[ -e /etc/lange/secureboot/enabled ] && lange-secureboot sign

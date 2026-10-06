@@ -1,6 +1,6 @@
 [package]
 name = "lang"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "LangeOS source-based package manager"
 
@@ -17,3 +17,11 @@ tar = "0.4"
 toml = "0.8"
 ureq = "2"
 zstd = "0.13"
+
+# small static binary (it ships in every container image): size over peak speed, no unwinding tables
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

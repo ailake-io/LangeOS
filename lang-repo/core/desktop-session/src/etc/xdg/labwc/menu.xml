@@ -2,7 +2,9 @@
 <openbox_menu>
   <menu id="root-menu" label="">
     <item label="Terminal"><action name="Execute"><command>lange-terminal</command></action></item>
+    <item label="Files" icon="system-file-manager"><action name="Execute"><command>lange-files</command></action></item>
     <item label="Launcher"><action name="Execute"><command>lange-launcher</command></action></item>
+    <menu id="apps" label="Applications" execute="/usr/libexec/lange-menu"/>
     <separator />
     <menu id="themes" label="Theme">
       <item label="LangeOS teal"><action name="Execute"><command>lange-theme set lange</command></action></item>

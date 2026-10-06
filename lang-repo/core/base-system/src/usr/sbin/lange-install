@@ -2,7 +2,8 @@
 # lange-install: install LangeOS from the live ISO to a disk.
 #   GPT layout: 1 MiB BIOS boot, 256 MiB EFI system partition (FAT32), the rest ext4 root.
 #   Bootable on BIOS (GRUB i386-pc) and UEFI (GRUB x86_64-efi, removable path EFI/BOOT/BOOTX64.EFI).
-# usage: lange-install [--fs ext4|xfs|btrfs|f2fs] [--edition NAME|base] [DISK]
+# usage: lange-install [--fs ext4|xfs|btrfs|f2fs] [--edition NAME|base] [--encrypt] [DISK]
+#   --encrypt: LUKS2 root (passphrase asked at every boot); adds a 512 MiB unencrypted /boot partition.
 #   as root; DESTROYS the disk; accounts are created on first boot.
 #   --edition installs that edition's package set from the network after copying the system.
 set -e
@@ -28,11 +29,12 @@ for t in sgdisk mke2fs mkfs.vfat blkid grub-mkimage grub-bios-setup; do
 done
 
 # --- options ---
-FS= ED= DISK=
+FS= ED= DISK= ENC=
 while [ $# -gt 0 ]; do
     case "$1" in
         --fs) FS=$2; shift 2 ;;
         --edition) ED=$2; shift 2 ;;
+        --encrypt) ENC=1; shift ;;
         -*) die "unknown option $1" ;;
         *) DISK=$1; shift ;;
     esac
@@ -72,26 +74,59 @@ say ""
 say "ALL DATA ON $DISK WILL BE ERASED."
 printf 'Type the device name again to confirm: '; read -r C
 [ "$C" = "$DISK" ] || die "not confirmed"
+if [ -z "$ENC" ] && [ -t 0 ]; then
+    printf 'Encrypt the system with a passphrase (LUKS2)? [y/N]: '; read -r C; case "$C" in y|Y|yes) ENC=1 ;; esac
+fi
+if [ -n "$ENC" ] && ! command -v cryptsetup >/dev/null; then   # kept off the ISO to keep it small: fetched when you ask for encryption
+    say "Fetching cryptsetup (needs a DHCP network)..."
+    apk add --no-cache cryptsetup >/dev/null 2>&1 || die "cryptsetup could not be installed (no network?)"
+fi
 
 # --- partition + format ---
 umount "${PART}"* 2>/dev/null || true
 sgdisk --zap-all "$DISK" >/dev/null
-sgdisk -n1:0:+1M -t1:EF02 -c1:biosboot -n2:0:+256M -t2:EF00 -c2:esp -n3:0:0 -t3:8300 -c3:langeos "$DISK" >/dev/null
+if [ -n "$ENC" ]; then
+    sgdisk -n1:0:+1M -t1:EF02 -c1:biosboot -n2:0:+256M -t2:EF00 -c2:esp -n3:0:+512M -t3:8300 -c3:langeboot -n4:0:0 -t4:8309 -c4:langeos "$DISK" >/dev/null
+    RP=${PART}4; BP=${PART}3
+else
+    sgdisk -n1:0:+1M -t1:EF02 -c1:biosboot -n2:0:+256M -t2:EF00 -c2:esp -n3:0:0 -t3:8300 -c3:langeos "$DISK" >/dev/null
+    RP=${PART}3; BP=
+fi
 sleep 1; mdev -s 2>/dev/null || true
+uuid_of() { blkid -s UUID -o value "$1" 2>/dev/null || blkid "$1" | sed -n 's/.*[^A-Z]UUID="\([^"]*\)".*/\1/p'; }
 mkfs.vfat -F32 -n LANGEESP "${PART}2" >/dev/null
+ROOTDEV=$RP; LUKSUUID=
+if [ -n "$ENC" ]; then
+    mke2fs -q -t ext4 -L langeboot "$BP"
+    say ""; say "Choose the disk passphrase (needed at every boot; there is no recovery if you lose it)."
+    n=0; until cryptsetup luksFormat -q --type luks2 --verify-passphrase "$RP"; do
+        n=$((n + 1)); [ $n -ge 3 ] && die "disk encryption was not set up"
+    done
+    LUKSUUID=$(uuid_of "$RP")
+    say "Unlock the new volume:"
+    n=0; until cryptsetup open "$RP" cryptroot; do n=$((n + 1)); [ $n -ge 3 ] && die "could not open the encrypted volume"; done
+    ROOTDEV=/dev/mapper/cryptroot
+    trap 'umount -R "$TARGET" 2>/dev/null; cryptsetup close cryptroot 2>/dev/null' EXIT
+fi
 case "$FS" in
-    ext4) mke2fs -q -t ext4 -L langeos "${PART}3"; MOPT=defaults,noatime,errors=remount-ro ;;
-    xfs) mkfs.xfs -q -f -L langeos "${PART}3"; MOPT=defaults,noatime ;;
-    btrfs) mkfs.btrfs -q -f -L langeos "${PART}3"; MOPT=defaults,noatime,compress=zstd:1 ;;
-    f2fs) mkfs.f2fs -q -f -l langeos "${PART}3"; MOPT=defaults,noatime ;;
+    ext4) mke2fs -q -t ext4 -L langeos "$ROOTDEV"; MOPT=defaults,noatime,errors=remount-ro ;;
+    xfs) mkfs.xfs -q -f -L langeos "$ROOTDEV"; MOPT=defaults,noatime ;;
+    btrfs) mkfs.btrfs -q -f -L langeos "$ROOTDEV"; MOPT=defaults,noatime,compress=zstd:1 ;;
+    f2fs) mkfs.f2fs -q -f -l langeos "$ROOTDEV"; MOPT=defaults,noatime ;;
 esac
-ROOTUUID=$(blkid -s UUID -o value "${PART}3" 2>/dev/null || blkid "${PART}3" | sed -n 's/.*[^A-Z]UUID="\([^"]*\)".*/\1/p')
-ESPUUID=$(blkid -s UUID -o value "${PART}2" 2>/dev/null || blkid "${PART}2" | sed -n 's/.*[^A-Z]UUID="\([^"]*\)".*/\1/p')
+ROOTUUID=$(uuid_of "$ROOTDEV")
+ESPUUID=$(uuid_of "${PART}2")
+BOOTUUID=; [ -n "$BP" ] && BOOTUUID=$(uuid_of "$BP")
 PARTUUID=$(sgdisk -i3 "$DISK" | sed -n 's/^Partition unique GUID: //p' | tr 'A-F' 'a-f')
 [ -n "$ROOTUUID" ] && [ -n "$PARTUUID" ] || die "could not read the new partition ids"
+if [ -n "$ENC" ]; then [ -n "$LUKSUUID" ] && [ -n "$BOOTUUID" ] || die "could not read the encrypted volume ids"; fi
 
 # --- copy the system ---
-mkdir -p "$TARGET"; mount "${PART}3" "$TARGET"
+mkdir -p "$TARGET"; mount "$ROOTDEV" "$TARGET"
+mkdir -p "$TARGET/boot"
+if [ -n "$ENC" ]; then
+    mount "$BP" "$TARGET/boot"; ln -sfn . "$TARGET/boot/boot"   # GRUB sees this partition as /, the system as /boot
+fi
 mkdir -p "$TARGET/boot/efi"; mount "${PART}2" "$TARGET/boot/efi"
 say "Copying the system..."
 tar -C / -cf - --exclude=./proc --exclude=./sys --exclude=./dev --exclude=./run --exclude=./tmp \
@@ -122,27 +157,39 @@ cat > "$TARGET/etc/fstab" <<EOF
 # pass 0: the kernel mounts the root read-write, so boot-time fsck must not touch it (ext4 is journaled)
 UUID=$ROOTUUID  /          $FS      $MOPT  0 0
 UUID=$ESPUUID   /boot/efi  vfat      umask=0077,noatime                  0 0
-proc            /proc      proc      nosuid,nodev,noexec,hidepid=2       0 0
+${BOOTUUID:+UUID=$BOOTUUID   /boot      ext4      defaults,noatime                    0 0
+}proc            /proc      proc      nosuid,nodev,noexec,hidepid=2       0 0
 sysfs           /sys       sysfs     nosuid,nodev,noexec                 0 0
 devtmpfs        /dev       devtmpfs  nosuid,mode=0755                    0 0
 tmpfs           /dev/shm   tmpfs     nosuid,nodev,noexec,mode=1777       0 0
 tmpfs           /tmp       tmpfs     nosuid,nodev,mode=1777,size=50%     0 0
 EOF
 
-# --- bootloader: kernel finds the root by PARTUUID (no initramfs needed) ---
+# --- bootloader: kernel finds the root by PARTUUID (no initramfs needed); an encrypted root uses an initramfs ---
+if [ -n "$ENC" ]; then
+    mkdir -p "$TARGET/etc/lange"; printf 'UUID=%s\n' "$LUKSUUID" > "$TARGET/etc/lange/crypt"
+    say "Building the initramfs..."
+    chroot "$TARGET" /usr/sbin/lange-mkinitramfs "${K#vmlinuz-}" || die "could not build the initramfs"
+    BOOTLINE="root=/dev/mapper/cryptroot lange.crypt=UUID=$LUKSUUID rootfstype=$FS rw console=ttyS0,115200 console=tty0 init=/bin/busybox init"
+    INITRD="    initrd /boot/initramfs-${K#vmlinuz-}.img"   # the passphrase prompt goes to the screen (tty0 is the last console)
+else
+    BOOTLINE="root=PARTUUID=$PARTUUID rootfstype=$FS rw console=tty0 console=ttyS0,115200 init=/bin/busybox init"
+    INITRD=
+fi
 cat > "$TARGET/boot/grub/grub.cfg" <<EOF
 serial --unit=0 --speed=115200
 terminal_input serial console
 terminal_output serial console
 set timeout=3
 menuentry "LangeOS" {
-    linux /boot/$K root=PARTUUID=$PARTUUID rootfstype=$FS rw console=tty0 console=ttyS0,115200 init=/bin/busybox init
+    linux /boot/$K $BOOTLINE
+${INITRD}
 }
 EOF
 EARLY=$(mktemp)   # private temp file, not a predictable /tmp name
-trap 'rm -f "$EARLY"' EXIT
+trap 'rm -f "$EARLY"; if [ -n "$ENC" ]; then umount -R "$TARGET" 2>/dev/null; cryptsetup close cryptroot 2>/dev/null; fi' EXIT
 cat > "$EARLY" <<EOF
-search --no-floppy --fs-uuid --set=root $ROOTUUID
+search --no-floppy --fs-uuid --set=root ${BOOTUUID:-$ROOTUUID}
 set prefix=(\$root)/boot/grub
 EOF
 MODS="part_gpt ext2 xfs btrfs f2fs fat search search_fs_uuid normal linux boot configfile serial terminal gzio"
@@ -184,7 +231,7 @@ if [ "$ED" != base ]; then
 fi
 
 sync
-umount "$TARGET/boot/efi" "$TARGET"
+if [ -n "$ENC" ]; then umount -R "$TARGET"; cryptsetup close cryptroot; trap - EXIT; rm -f "$EARLY"; else umount "$TARGET/boot/efi" "$TARGET"; fi
 say ""
 say "Installed. Remove the install media and reboot: the first boot asks for the administrator account."
 say "Add more later, when you want it:  doas lange-stack list"

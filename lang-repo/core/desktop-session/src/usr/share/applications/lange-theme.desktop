@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Appearance
+Comment=Change the LangeOS theme and desktop settings
+Exec=lange-terminal lange-theme edit
+Icon=preferences-desktop-theme
+Categories=Settings;
+Terminal=false

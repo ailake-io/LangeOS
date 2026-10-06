@@ -1,0 +1,8 @@
+DESCRIPTION="Flatpak: install apps from Flathub (glibc apps, Steam, etc.) with desktop menu icons"
+CATEGORY=apps
+APK="flatpak"
+SIZE_HINT="~15 MB"
+NOTES="Add the store once, then install:
+  flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+  flatpak install --user flathub org.mozilla.firefox
+Installed Flatpaks appear in the Applications menu by themselves."

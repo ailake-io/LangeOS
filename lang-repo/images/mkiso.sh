@@ -22,11 +22,11 @@ fi
 cp "$ROOT"/boot/System.map-* "$ROOT"/boot/config-* "$ISO/boot/" 2>/dev/null || true
 cat > "$ISO/boot/grub/grub.cfg" <<CFG
 serial --unit=0 --speed=115200
-terminal_input serial console
-terminal_output serial console
+terminal_input console serial
+terminal_output console serial
 set timeout=3
 menuentry "LangeOS (live)" {
-    linux /boot/$K console=ttyS0 rdinit=/bin/busybox init
+    linux /boot/$K console=tty0 console=ttyS0,115200 rdinit=/bin/busybox init
     initrd /boot/initramfs.cpio.gz
 }
 CFG

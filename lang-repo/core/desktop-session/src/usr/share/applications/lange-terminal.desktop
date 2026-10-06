@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Comment=LangeOS terminal
+Exec=lange-terminal
+Icon=utilities-terminal
+Categories=System;TerminalEmulator;
+Terminal=false

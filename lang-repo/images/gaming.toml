@@ -9,7 +9,7 @@ disk_mb = 3072
 max_mb = 1800
 packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "alpine-keys", "zlib", "lang", "libcap", "openrc", "base-system", "doas", "grub", "linux-kernel-ui", "desktop-session"]
 apk = ["iwd", "iwd-openrc", "openresolv", "wireless-regdb", "linux-firmware-intel", "linux-firmware-rtw88", "linux-firmware-rtw89", "linux-firmware-rtlwifi", "linux-firmware-ath10k", "e2fsprogs", "chrony", "chrony-openrc", "nftables", "tzdata", 
-  "labwc", "foot", "seatd", "seatd-openrc", "eudev", "eudev-openrc", "dbus", "dbus-openrc", "libinput", "xkeyboard-config", "font-dejavu", "yambar", "fuzzel", "swaybg", "wl-clipboard", "grim", "slurp", "wlr-randr", "mesa-dri-gallium", "mesa-egl", "mesa-gles", "mesa-vulkan-ati", "mesa-vulkan-intel", "mesa-vulkan-swrast", "vulkan-loader",
+  "labwc", "foot", "pcmanfm", "librsvg", "seatd", "seatd-openrc", "eudev", "eudev-openrc", "dbus", "dbus-openrc", "libinput", "xkeyboard-config", "font-dejavu", "yambar", "fuzzel", "swaybg", "wl-clipboard", "grim", "slurp", "wlr-randr", "mesa-dri-gallium", "mesa-egl", "mesa-gles", "mesa-vulkan-ati", "mesa-vulkan-intel", "mesa-vulkan-swrast", "vulkan-loader",
   "linux-firmware-amdgpu", "linux-firmware-i915",
   "pipewire", "wireplumber", "pipewire-pulse", "pipewire-alsa", "alsa-utils",
   "sdl2", "retroarch", "luanti", "openttd", "mangohud", "steam-devices", "flatpak",

@@ -27,7 +27,7 @@ steps = [
     # SCDOC=true: man pages skipped (no scdoc on the build host).
     "make -j${JOBS:-4} STATIC=y LUA=no LUAAPK=no SCDOC=true CC=\"$PWD/cc-musl\" OPENSSL_CFLAGS= OPENSSL_LIBS=\"-lssl -lcrypto\" ZLIB_CFLAGS= ZLIB_LIBS=\"-lz\"",
     # Only the static binary is installed; libapk/dynamic apk stay in the build tree.
-    "install -D -m 755 src/apk.static $DESTDIR/usr/bin/apk",
+    "install -D -s -m 755 src/apk.static $DESTDIR/usr/bin/apk",
     "install -d $DESTDIR/etc/apk/keys",
     "printf 'https://dl-cdn.alpinelinux.org/alpine/v3.22/main\\nhttps://dl-cdn.alpinelinux.org/alpine/v3.22/community\\n' > $DESTDIR/etc/apk/repositories",
 ]

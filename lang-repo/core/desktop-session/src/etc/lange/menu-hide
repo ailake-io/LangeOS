@@ -1,0 +1,6 @@
+# desktop entries that must not clutter the menu (one file name per line)
+foot-server.desktop
+footclient.desktop
+foot-client.desktop
+yambar.desktop
+pcmanfm-desktop-pref.desktop

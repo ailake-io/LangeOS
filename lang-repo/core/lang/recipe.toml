@@ -1,12 +1,12 @@
 [package]
 name = "lang"
-version = "0.1.0"
+version = "0.2.0"
 description = "LangeOS source-based package manager (self-hosted, static musl binary)"
 license = "MIT"
 
 [source]
-url = "lang-0.1.0.tar.gz"
-sha256 = "642a924cbbeefbfd5da1beff40ad325647ff2163f49314a9070a2ff2866ad0b6"
+url = "lang-0.2.0.tar.gz"
+sha256 = "b7a80341ed68275d666a53cce59f8da9c48a94288e4b74cee818657262f6bbaa"
 
 [dependencies]
 build = ["musl", "gcc", "binutils"]

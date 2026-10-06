@@ -1,0 +1,55 @@
+#!/bin/sh
+# lange-mkinitramfs: build /boot/initramfs-<kernel>.img for an encrypted (LUKS2) root.
+#   usage: lange-mkinitramfs [KERNEL_RELEASE]     (default: the newest kernel in /boot)
+# The initramfs holds busybox + cryptsetup (and the libraries cryptsetup needs). Storage drivers, dm-crypt
+# and the root filesystems are built into the LangeOS kernels, so no modules are needed.
+# /etc/lange/crypt (written by lange-install) names the LUKS container: UUID=<uuid>.
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 2; }
+set -e
+K=${1:-$(ls /boot/vmlinuz-* | sed 's|.*/vmlinuz-||' | sort -V | tail -n1)}
+[ -e "/boot/vmlinuz-$K" ] || { echo "no kernel $K in /boot"; exit 1; }
+command -v cryptsetup >/dev/null || { echo "cryptsetup is not installed (doas apk add cryptsetup)"; exit 1; }
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W"/bin "$W"/sbin "$W"/dev "$W"/proc "$W"/sys "$W"/newroot "$W"/run "$W"/etc "$W"/tmp "$W"/lib "$W"/usr/lib
+# copy a binary and every shared library it needs (musl's ldd prints "name => /path")
+addbin() {
+    b=$(command -v "$1") || { echo "missing $1"; exit 1; }
+    b=$(readlink -f "$b"); mkdir -p "$W$(dirname "$b")"; cp "$b" "$W$b"
+    ldd "$b" 2>/dev/null | sed -n 's|.*=> \(/[^ ]*\).*|\1|p; s|^[[:space:]]*\(/[^ ]*\) .*|\1|p' | while read -r l; do
+        r=$(readlink -f "$l"); mkdir -p "$W$(dirname "$l")" "$W$(dirname "$r")"
+        [ -e "$W$r" ] || cp "$r" "$W$r"
+        [ "$l" = "$r" ] || ln -sf "$r" "$W$l" 2>/dev/null || true
+    done
+}
+addbin busybox; addbin cryptsetup
+ln -sf busybox "$W/bin/sh"
+[ -e "$W/bin/busybox" ] || { mkdir -p "$W/bin"; cp "$(readlink -f "$(command -v busybox)")" "$W/bin/busybox"; }
+# device-mapper nodes and the LUKS tokens/plugins cryptsetup may dlopen
+for d in /usr/lib/cryptsetup /lib/cryptsetup; do [ -d "$d" ] && { mkdir -p "$W$d"; cp -a "$d"/. "$W$d"/; }; done
+cp /etc/lange/crypt "$W/etc/crypt" 2>/dev/null || { echo "/etc/lange/crypt is missing (UUID=<luks uuid>)"; exit 1; }
+cat > "$W/init" <<'INIT'
+#!/bin/busybox sh
+/bin/busybox --install -s /bin 2>/dev/null; /bin/busybox --install -s /sbin 2>/dev/null
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs devtmpfs /dev
+CMD=$(cat /proc/cmdline); get() { for a in $CMD; do case "$a" in "$1"=*) echo "${a#*=}" ;; esac; done | tail -n1; }
+CRYPT=$(get lange.crypt); [ -n "$CRYPT" ] || CRYPT=$(cat /etc/crypt)
+RFS=$(get rootfstype); RINIT=$(get init); RFLAGS=$(get rootflags)
+fail() { echo "initramfs: $*"; echo "Dropping to a shell (exit to retry the boot)."; setsid sh -c 'exec sh </dev/console >/dev/console 2>&1'; exec /init; }
+# find the LUKS container (its disk may need a moment to appear)
+i=0; DEV=
+while [ $i -lt 30 ]; do DEV=$(findfs "$CRYPT" 2>/dev/null) && [ -b "$DEV" ] && break; DEV=; i=$((i + 1)); sleep 1; done
+[ -n "$DEV" ] || fail "encrypted partition $CRYPT not found"
+n=0
+until cryptsetup open "$DEV" cryptroot; do
+    n=$((n + 1)); [ $n -ge 3 ] && fail "no valid passphrase"
+done
+mount -t "${RFS:-ext4}" ${RFLAGS:+-o $RFLAGS} -o rw /dev/mapper/cryptroot /newroot 2>/dev/null || mount -t "${RFS:-ext4}" -o rw /dev/mapper/cryptroot /newroot || fail "cannot mount the root filesystem"
+umount /proc /sys /dev 2>/dev/null
+case "$RINIT" in ''|/bin/busybox) exec switch_root /newroot /bin/busybox init ;; *) exec switch_root /newroot "$RINIT" ;; esac
+INIT
+chmod 755 "$W/init"
+CPIO=cpio; command -v cpio >/dev/null || CPIO="busybox cpio"
+( cd "$W" && find . | sort | $CPIO -o -H newc 2>/dev/null | gzip -9n ) > "/boot/initramfs-$K.img.new"
+mv "/boot/initramfs-$K.img.new" "/boot/initramfs-$K.img"; chmod 644 "/boot/initramfs-$K.img"
+echo "initramfs: /boot/initramfs-$K.img ($(( $(wc -c < /boot/initramfs-$K.img) / 1024 )) KB)"

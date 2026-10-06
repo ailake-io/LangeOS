@@ -20,3 +20,5 @@ menu.separator.color: #@MUTED@
 osd.bg.color: #@SURFACE@
 osd.border.color: #@ACCENT@
 osd.label.text.color: #@FG@
+menu.border.width: 1
+menu.border.color: #@ACCENT2@

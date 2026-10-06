@@ -29,7 +29,8 @@ assinado (ex.: kernel gráfico) para um sistema que começou mínimo.
 |---|---|---|
 | ISO server (live + instalador) | **≤ 60 MB** | 51 MB |
 | ISO desktop (kernel gráfico incluso) | ≤ 85 MB | a medir |
-| Imagem Docker | ≤ 25 MB | 18 MB |
+| Imagem de contêiner mínima (`docker-min`) | ≤ 6 MB | 2,9 MB (Alpine 3.22: 8,6 MB) |
+| Imagem de contêiner com `apk`+`lang` (`docker`) | ≤ 15 MB | a medir |
 | Server instalado, RAM ociosa | ≤ 32 MB | 16 MB |
 | Desktop com sessão, RAM em uso | ≤ 160 MB | ~100 MB |
 | Server, boot até o login | ≤ 10 s (KVM) | a medir |

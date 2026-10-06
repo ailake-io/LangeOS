@@ -1,0 +1,5 @@
+DESCRIPTION="Web browser (Firefox)"
+CATEGORY=apps
+APK="firefox"
+SIZE_HINT="~240 MB"
+NOTES="Large: Firefox brings its own engine. For a small alternative:  doas apk add falkon"

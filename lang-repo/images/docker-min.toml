@@ -1,0 +1,9 @@
+# rootfs mínimo para contêiner (`docker import`, ou a base de um build FROM): musl + busybox + certificados.
+# Sem apk, sem lang, sem arquivos de desenvolvimento. Rode como usuário sem privilégios (nobody) e com o
+# sistema de arquivos só de leitura:  docker run --user nobody --read-only --cap-drop ALL ...
+# Quer instalar pacotes lá dentro? Use o alvo docker (com apk e lang). Apps Rust estáticos: copie o binário
+# para cima dele (ou para scratch com /etc/ssl/certs).
+kind = "docker"
+packages = ["base-layout", "musl", "busybox", "ca-certificates"]
+prune = ["usr/include", "usr/lib/*.a", "usr/lib/*.o", "usr/share/man", "usr/share/doc"]
+max_mb = 6

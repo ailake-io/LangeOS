@@ -1,3 +1,5 @@
-# rootfs mínimo com lang + apk (importável com `docker import`)
+# rootfs com lang + apk (importável com `docker import`): para quem precisa instalar pacotes dentro do contêiner.
+# Sem arquivos de desenvolvimento (headers, bibliotecas estáticas). Para o menor tamanho, veja docker-min.
 packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "alpine-keys", "zlib", "lang"]
-max_mb = 50
+prune = ["usr/include", "usr/lib/*.a", "usr/lib/*.o", "usr/share/man", "usr/share/doc"]
+max_mb = 15

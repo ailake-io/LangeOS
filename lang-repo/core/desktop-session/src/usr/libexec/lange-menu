@@ -1,0 +1,52 @@
+#!/bin/sh
+# lange-menu: labwc "pipemenu" listing the installed graphical programs, grouped by category.
+# It reads the .desktop files at the moment the menu opens, so a program you just installed (apk, lang,
+# flatpak) is there immediately, with its icon. Hide an entry: add its file name to /etc/lange/menu-hide
+# or ~/.config/lange/menu-hide (one per line).
+DIRS="/usr/share/applications /usr/local/share/applications ${XDG_DATA_HOME:-$HOME/.local/share}/applications /var/lib/flatpak/exports/share/applications ${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share/applications"
+HIDE="/etc/lange/menu-hide ${XDG_CONFIG_HOME:-$HOME/.config}/lange/menu-hide"
+# shellcheck disable=SC2086
+for d in $DIRS; do [ -d "$d" ] && ls "$d"/*.desktop 2>/dev/null; done | awk -v hidefiles="$HIDE" '
+function esc(s) { gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s); gsub(/"/, "\\&quot;", s); return s }
+function cat_of(c,   r) {
+    if (c ~ /(^|;)Game(;|$)/) r = "Games"
+    else if (c ~ /(^|;)(AudioVideo|Audio|Video|Player|Music)(;|$)/) r = "Multimedia"
+    else if (c ~ /(^|;)(Network|WebBrowser|Email|Chat|FileTransfer)(;|$)/) r = "Internet"
+    else if (c ~ /(^|;)(Development|IDE|TextEditor)(;|$)/) r = "Development"
+    else if (c ~ /(^|;)(Graphics|Photography|Viewer)(;|$)/) r = "Graphics"
+    else if (c ~ /(^|;)(Office|Spreadsheet|WordProcessor|Viewer|Publishing)(;|$)/) r = "Office"
+    else if (c ~ /(^|;)(Settings|System|Monitor|PackageManager)(;|$)/) r = "System"
+    else r = "Utilities"
+    return r
+}
+BEGIN { n = split(hidefiles, hf, " "); for (i = 1; i <= n; i++) while ((getline line < hf[i]) > 0) if (line !~ /^#/ && line != "") hide[line] = 1 }
+{
+    file = $0; base = file; sub(/.*\//, "", base)
+    if (base in hide || seen[base]++) next          # user/system override wins over the later directories
+    name = ""; exec = ""; icon = ""; cats = ""; nodisp = 0; term = 0; type = ""; inentry = 0
+    while ((getline line < file) > 0) {
+        if (line ~ /^\[/) { inentry = (line == "[Desktop Entry]"); continue }
+        if (!inentry) continue
+        if (line ~ /^Name=/ && name == "") name = substr(line, 6)
+        else if (line ~ /^Exec=/ && exec == "") exec = substr(line, 6)
+        else if (line ~ /^Icon=/) icon = substr(line, 6)
+        else if (line ~ /^Categories=/) cats = substr(line, 12)
+        else if (line ~ /^(NoDisplay|Hidden)=true/) nodisp = 1
+        else if (line ~ /^Terminal=true/) term = 1
+        else if (line ~ /^Type=/) type = substr(line, 6)
+        else if (line ~ /^OnlyShowIn=/ && line !~ /(LangeOS|labwc|wlroots)/) nodisp = 1
+    }
+    close(file)
+    if (nodisp || name == "" || exec == "" || (type != "" && type != "Application")) next
+    gsub(/ %[fFuUdDnNickvm]/, "", exec); gsub(/%[fFuUdDnNickvm]/, "", exec); gsub(/%%/, "%", exec); gsub(/ ?@@u? ?/, " ", exec)
+    if (term) exec = "lange-terminal " exec
+    printf "%s\t%s\t%s\t%s\n", cat_of(cats), name, exec, icon
+}' | sort -t "$(printf '\t')" -k1,1 -k2,2f | awk -F '\t' '
+function esc(s) { gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s); gsub(/"/, "\\&quot;", s); return s }
+BEGIN { print "<openbox_pipe_menu>" }
+{
+    if ($1 != cur) { if (cur != "") print "  </menu>"; cur = $1; printf "  <menu id=\"lange-%s\" label=\"%s\">\n", tolower($1), $1 }
+    printf "    <item label=\"%s\"%s><action name=\"Execute\"><command>%s</command></action></item>\n", esc($2), ($4 != "" ? " icon=\"" esc($4) "\"" : ""), esc($3)
+    any = 1
+}
+END { if (cur != "") print "  </menu>"; if (!any) print "  <item label=\"(no graphical programs installed)\"/>"; print "</openbox_pipe_menu>" }'

@@ -9,14 +9,14 @@ url = "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.55.tar.xz"
 sha256 = "f410638061a165c12f42ab871d2f3fcd525515359b5faeee80969cff84524df9"
 
 # desktop: DRM/KMS + input + USB for a Wayland session. virtio/bochs/simple drivers are
-# built in (VM, firmware framebuffer); real GPUs are modules, autoloaded by udev.
+# built in (VM, firmware framebuffer); real GPUs and VirtualBox (vmwgfx = VMSVGA, vboxvideo) are modules, autoloaded by udev.
 [features]
 default = ["desktop", "gaming", "wifi"]
-desktop = { configure = "--enable DRM --enable DRM_FBDEV_EMULATION --enable DRM_VIRTIO_GPU --enable DRM_BOCHS --enable DRM_SIMPLEDRM --module DRM_I915 --module DRM_AMDGPU --enable VT --enable FRAMEBUFFER_CONSOLE --enable INPUT_EVDEV --enable VIRTIO_INPUT --enable HID_GENERIC --enable USB_SUPPORT --enable USB --enable USB_XHCI_HCD --enable USB_HID --enable MEMFD_CREATE" }
+desktop = { configure = "--enable DRM --enable DRM_FBDEV_EMULATION --enable DRM_VIRTIO_GPU --enable DRM_BOCHS --enable DRM_SIMPLEDRM --module DRM_I915 --module DRM_AMDGPU --module DRM_VMWGFX --module DRM_VBOXVIDEO --enable VT --enable FRAMEBUFFER_CONSOLE --enable INPUT_EVDEV --enable VIRTIO_INPUT --enable HID_GENERIC --enable USB_SUPPORT --enable USB --enable USB_XHCI_HCD --enable USB_HID --enable MEMFD_CREATE" }
 
 # gaming: sound, 32-bit binaries (Steam/Proton via Flatpak runtimes), NTSYNC (Wine), gamepads.
 # Everything but IA32 is a module, autoloaded by udev.
-gaming = { configure = "--enable SOUND --enable SND --module SND_HDA_INTEL --module SND_HDA_CODEC_HDMI --module SND_HDA_CODEC_REALTEK --module SND_USB_AUDIO --module SND_VIRTIO --enable IA32_EMULATION --module NTSYNC --enable INPUT_JOYSTICK --module JOYSTICK_XPAD --module HID_SONY --module HID_PLAYSTATION --module HID_NINTENDO --module HID_STEAM --module INPUT_JOYDEV --module INPUT_UINPUT --module INPUT_FF_MEMLESS" }
+gaming = { configure = "--enable SOUND --enable SND --module SND_HDA_INTEL --module SND_INTEL8X0 --module SND_HDA_CODEC_HDMI --module SND_HDA_CODEC_REALTEK --module SND_USB_AUDIO --module SND_VIRTIO --enable IA32_EMULATION --module NTSYNC --enable INPUT_JOYSTICK --module JOYSTICK_XPAD --module HID_SONY --module HID_PLAYSTATION --module HID_NINTENDO --module HID_STEAM --module INPUT_JOYDEV --module INPUT_UINPUT --module INPUT_FF_MEMLESS" }
 
 # wifi: cfg80211/mac80211 + common PCIe drivers as modules, the crypto API/keyring bits iwd needs; hwsim = virtual radios for VM tests
 wifi = { configure = "--enable WIRELESS --enable WLAN --enable WLAN_VENDOR_INTEL --enable WLAN_VENDOR_REALTEK --enable WLAN_VENDOR_ATH --enable ATH_COMMON --enable CFG80211 --enable MAC80211 --enable RFKILL --module MAC80211_HWSIM --module IWLWIFI --module IWLMVM --module RTW88 --module RTW88_PCI --module RTW89 --module RTW89_PCI --module ATH10K --module ATH10K_PCI --enable CRYPTO_USER_API_HASH --enable CRYPTO_USER_API_SKCIPHER --enable CRYPTO_USER_API_RNG --enable CRYPTO_USER_API_AEAD --enable CRYPTO_ECB --enable CRYPTO_CBC --enable CRYPTO_CMAC --enable CRYPTO_HMAC --enable CRYPTO_SHA1 --enable CRYPTO_SHA256 --enable CRYPTO_SHA512 --enable CRYPTO_MD4 --enable CRYPTO_MD5 --enable CRYPTO_AES --enable CRYPTO_DES --enable CRYPTO_ARC4 --enable KEY_DH_OPERATIONS --enable ASYMMETRIC_KEY_TYPE --enable ASYMMETRIC_PUBLIC_KEY_SUBTYPE --enable X509_CERTIFICATE_PARSER --enable PKCS7_MESSAGE_PARSER --enable PKCS8_PRIVATE_KEY_PARSER --enable CRYPTO_RSA" }
@@ -42,6 +42,10 @@ steps = [
     # Unprivileged BPF stays off by default (BPF_UNPRIV_DEFAULT_OFF + sysctl); USER_NS is a deliberate
     # trade-off: see the security notes in STACKS.md.
     "scripts/config --enable USER_NS --enable MEMCG --enable CFS_BANDWIDTH --enable CGROUP_BPF --enable BPF_SYSCALL --enable BPF_JIT --enable PSI --enable CGROUP_HUGETLB --enable SCHED_AUTOGROUP --module VETH --module BRIDGE --module BRIDGE_NETFILTER --enable BRIDGE_VLAN_FILTERING --module MACVLAN --module IPVLAN --module VXLAN --module DUMMY --module TUN --module NFT_NAT --module NFT_MASQ --module NFT_REDIR --module NFT_COMPAT --module NFT_REJECT --module IP_NF_NAT --module IP_NF_TARGET_MASQUERADE --module NETFILTER_XT_MATCH_COMMENT --module NETFILTER_XT_MATCH_MULTIPORT --module NETFILTER_XT_MATCH_ADDRTYPE --module NETFILTER_XT_TARGET_MASQUERADE --module NETFILTER_XT_MARK --module NETFILTER_XT_TARGET_REDIRECT --enable TRANSPARENT_HUGEPAGE --enable TRANSPARENT_HUGEPAGE_MADVISE --enable NUMA_BALANCING --enable KSM --enable MEMORY_FAILURE --enable USERFAULTFD --enable IO_URING --enable CHECKPOINT_RESTORE --enable EPOLL --enable EVENTFD --enable POSIX_MQUEUE --enable SYSVIPC",
+    # Encrypted root (LUKS2 via dm-crypt, built in so the initramfs needs no modules) and Secure Boot:
+    # lockdown engages by itself when the firmware booted us with Secure Boot; modules are signed by an
+    # ephemeral build key (MODULE_SIG, not forced) so lockdown still lets udev load them.
+    "scripts/config --enable MD --enable BLK_DEV_DM --enable DM_CRYPT --enable CRYPTO_XTS --enable CRYPTO_AES_NI_INTEL --enable CRYPTO_USER_API_SKCIPHER --enable CRYPTO_USER_API_HASH --enable CRYPTO_ESSIV --enable CRYPTO_SHA256 --enable SECURITY --enable SECURITY_LOCKDOWN_LSM --enable SECURITY_LOCKDOWN_LSM_EARLY --enable LOCK_DOWN_IN_EFI_SECURE_BOOT --enable MODULE_SIG --enable MODULE_SIG_ALL --enable MODULE_SIG_SHA512 --enable EFI_STUB --module EFIVAR_FS",
     "command -v zstd >/dev/null && scripts/config --enable KERNEL_ZSTD || true",
     "[ -z \"$FEATURE_FLAGS\" ] || scripts/config $FEATURE_FLAGS",
     "make olddefconfig",

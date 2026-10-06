@@ -1,0 +1,65 @@
+#!/bin/sh
+# lange-secureboot: UEFI Secure Boot with YOUR OWN keys (no Microsoft key, no shim).
+#   lange-secureboot status    Secure Boot / Setup Mode state, signed files
+#   lange-secureboot enable    create keys, sign GRUB + kernels, enroll the keys (firmware must be in Setup Mode)
+#   lange-secureboot sign      re-sign GRUB and the kernels (run after a kernel update; lange-update-grub does it)
+#   lange-secureboot disable   stop signing (turn Secure Boot off in the firmware menu to boot unsigned again)
+# Needs: doas lange-stack install secureboot   (sbsigntool, efitools, openssl)
+# How it protects: the firmware only runs GRUB signed with your db key; GRUB only loads kernels signed with it;
+# the kernel then locks itself down (no unsigned modules, no /dev/mem, no kexec). The boot menu text file
+# (grub.cfg) and /boot are NOT signed: someone with physical access can still edit kernel parameters, so combine
+# with a disk-encrypted root (lange-install --encrypt) and a firmware password.
+D=/etc/lange/secureboot; EFI=/boot/efi/EFI/BOOT/BOOTX64.EFI
+GUID=$(cat "$D/guid" 2>/dev/null)
+die() { echo "lange-secureboot: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "run as root (doas lange-secureboot ...)"
+need() { for t in "$@"; do command -v "$t" >/dev/null || die "missing $t (doas lange-stack install secureboot)"; done; }
+efivar() { cat "/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c" 2>/dev/null | od -An -tu1 | awk '{print $NF}'; }
+state() {
+    [ -d /sys/firmware/efi ] || { echo "not booted in UEFI mode"; return 1; }
+    mountpoint -q /sys/firmware/efi/efivars 2>/dev/null || mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
+    sb=$(efivar SecureBoot); sm=$(efivar SetupMode)
+    echo "Secure Boot: $([ "$sb" = 1 ] && echo ENABLED || echo disabled)    Setup Mode: $([ "$sm" = 1 ] && echo yes || echo no)"
+}
+mkkeys() {
+    [ -e "$D/db.key" ] && return 0
+    need openssl uuidgen
+    mkdir -p "$D"; chmod 700 "$D"; cd "$D" || exit 1
+    uuidgen > guid; GUID=$(cat guid)
+    for k in PK KEK db; do
+        openssl req -new -x509 -newkey rsa:3072 -nodes -sha256 -days 3650 -subj "/CN=LangeOS $k $(hostname)/" -keyout $k.key -out $k.crt 2>/dev/null || die "openssl failed"
+        chmod 600 $k.key
+    done
+    echo "keys created in $D (back them up offline: db.key signs every kernel you boot)"
+}
+signfile() {   # sign in place (a fresh kernel or GRUB image is always unsigned; a signed one is left alone)
+    f=$1; need sbsign sbverify
+    sbverify --cert "$D/db.crt" "$f" >/dev/null 2>&1 && return 0
+    sbsign --key "$D/db.key" --cert "$D/db.crt" --output "$f.new" "$f" >/dev/null 2>&1 || { rm -f "$f.new"; die "could not sign $f"; }
+    mv "$f.new" "$f"; echo "signed $f"
+}
+sign() {
+    [ -e "$D/db.key" ] || die "no keys yet: run lange-secureboot enable"
+    for k in /boot/vmlinuz-*; do [ -e "$k" ] && signfile "$k"; done
+    [ -e "$EFI" ] && signfile "$EFI"
+    return 0
+}
+enroll() {
+    need cert-to-efi-sig-list sign-efi-sig-list efi-updatevar
+    state >/dev/null || die "boot the system in UEFI mode first"
+    [ "$(efivar SetupMode)" = 1 ] || die "the firmware is not in Setup Mode: clear the Secure Boot keys in the firmware menu first"
+    cd "$D" || exit 1
+    for k in PK KEK db; do cert-to-efi-sig-list -g "$GUID" $k.crt $k.esl; done
+    sign-efi-sig-list -k KEK.key -c KEK.crt db  db.esl  db.auth  || die "signing db failed"
+    sign-efi-sig-list -k PK.key  -c PK.crt  KEK KEK.esl KEK.auth || die "signing KEK failed"
+    sign-efi-sig-list -k PK.key  -c PK.crt  PK  PK.esl  PK.auth  || die "signing PK failed"
+    efi-updatevar -f db.auth db && efi-updatevar -f KEK.auth KEK && efi-updatevar -f PK.auth PK || die "enrolling the keys failed"
+    echo "keys enrolled. Reboot: Secure Boot will be on."
+}
+case "$1" in
+    status) state; for f in /boot/vmlinuz-* "$EFI"; do [ -e "$f" ] || continue; if sbverify --cert "$D/db.crt" "$f" >/dev/null 2>&1; then echo "  signed    $f"; else echo "  UNSIGNED  $f"; fi; done ;;
+    enable) mkkeys; sign; enroll; touch "$D/enabled" ;;
+    sign) sign ;;
+    disable) rm -f "$D/enabled"; echo "signing stopped. Disable Secure Boot in the firmware menu if the signed files must not be required." ;;
+    *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

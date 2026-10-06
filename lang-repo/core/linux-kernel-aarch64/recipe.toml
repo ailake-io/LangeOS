@@ -1,0 +1,44 @@
+[package]
+name = "linux-kernel-aarch64"
+version = "6.18.55"
+description = "Linux kernel for Raspberry Pi 3/4/5 and Zero 2 W (aarch64, cross-compiled): mainline arm64 defconfig plus the LangeOS hardening, filesystems and container options"
+license = "GPL-2.0-only"
+
+[source]
+url = "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.55.tar.xz"
+sha256 = "f410638061a165c12f42ab871d2f3fcd525515359b5faeee80969cff84524df9"
+
+# Cross-compiled on an x86_64 host with aarch64-linux-gnu-gcc (host prerequisite, like libelf-dev).
+# Installs /boot/vmlinuz-rpi (the raw Image the Pi firmware loads), the bcm27xx device trees next to it
+# and the modules. The SD card and serial console drivers are built in (no initramfs).
+# Pi 3, Pi 4 and Zero 2 W are the targets; Pi 5 uses the same kernel but is experimental.
+[build]
+steps = [
+    "make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig",
+    "scripts/config --set-str LOCALVERSION -rpi",
+    # Raspberry Pi hardware (SD, UART, Ethernet, USB, Wi-Fi) plus virtio so the image also boots in QEMU
+    "scripts/config --enable ARCH_BCM2835 --enable ARCH_BRCMSTB --enable MMC --enable MMC_BLOCK --enable MMC_SDHCI --enable MMC_SDHCI_PLTFM --enable MMC_SDHCI_IPROC --enable MMC_BCM2835 --enable EXT4_FS --enable DEVTMPFS --enable DEVTMPFS_MOUNT --enable SERIAL_AMBA_PL011 --enable SERIAL_AMBA_PL011_CONSOLE --enable SERIAL_8250 --enable SERIAL_8250_CONSOLE --enable SERIAL_8250_BCM2835AUX --enable BCMGENET --enable PCIE_BRCMSTB --enable USB --enable USB_XHCI_HCD --enable USB_XHCI_PCI --enable USB_DWC2 --enable USB_USBNET --enable USB_NET_SMSC95XX --enable USB_STORAGE --enable USB_UAS --enable HW_RANDOM_BCM2835 --enable I2C_BCM2835 --enable SPI_BCM2835 --enable BCM2835_WDT --enable VIRTIO --enable VIRTIO_PCI --enable VIRTIO_MMIO --enable VIRTIO_BLK --enable VIRTIO_NET --enable PCI_HOST_GENERIC --module CFG80211 --module MAC80211 --module BRCMFMAC --enable BRCMFMAC_SDIO --enable BRCMFMAC_USB",
+    # Hardening (security focus): KASLR, strict RWX, usercopy/heap hardening, YAMA, no /dev/mem,
+    # no kexec/hibernation, vsyscall off, unprivileged BPF off. Performance: BBR + fq, zstd-compressed
+    # image when the host has zstd (smaller, fast to unpack).
+    "scripts/config --enable RANDOMIZE_BASE --enable RANDOMIZE_MEMORY --enable STRICT_KERNEL_RWX --enable STRICT_MODULE_RWX --enable HARDENED_USERCOPY --enable FORTIFY_SOURCE --enable INIT_ON_ALLOC_DEFAULT_ON --enable SLAB_FREELIST_RANDOM --enable SLAB_FREELIST_HARDENED --enable SHUFFLE_PAGE_ALLOCATOR --enable VMAP_STACK --enable STACKPROTECTOR_STRONG --enable SECURITY --enable SECURITY_YAMA --enable SECURITY_DMESG_RESTRICT --enable BPF_UNPRIV_DEFAULT_OFF --enable STRICT_DEVMEM --enable IO_STRICT_DEVMEM --disable DEVMEM --disable DEVKMEM --disable KEXEC --disable KEXEC_FILE --disable HIBERNATION --disable LEGACY_VSYSCALL_XONLY --enable LEGACY_VSYSCALL_NONE --disable MODIFY_LDT_SYSCALL --disable COMPAT_BRK --disable PROC_KCORE --disable X86_MSR --enable TCP_CONG_BBR --enable NET_SCH_FQ --enable NETFILTER --enable NF_TABLES --enable NF_TABLES_INET --enable NFT_CT --enable NFT_LIMIT",
+    # Filesystems of a normal distro: root-capable ones built in (no initramfs), the rest as modules
+    # that the kernel loads on demand when mounting (request_module, no udev needed).
+    "scripts/config --enable BTRFS_FS --enable XFS_FS --enable F2FS_FS --enable F2FS_FS_COMPRESSION --enable F2FS_FS_ZSTD --enable F2FS_FS_LZ4 --enable CRYPTO_ZSTD --enable CRYPTO_LZ4 --enable EXT4_FS_POSIX_ACL --enable EXT4_FS_SECURITY --enable BTRFS_FS_POSIX_ACL --enable TMPFS_POSIX_ACL --enable TMPFS_XATTR --enable FS_POSIX_ACL --enable NLS_UTF8 --enable NLS_CODEPAGE_437 --enable NLS_ISO8859_1 --enable ISO9660_FS --enable JOLIET --enable ZISOFS --enable UDF_FS --module NTFS3_FS --module EXFAT_FS --module FUSE_FS --module OVERLAY_FS --module SQUASHFS --enable SQUASHFS_ZSTD --enable SQUASHFS_XZ --module NFS_FS --module NFS_V4 --module CIFS --module AUTOFS_FS --enable DNOTIFY --enable INOTIFY_USER --enable FANOTIFY",
+    # Containers and data/AI workloads: user namespaces (rootless podman, bubblewrap, our build sandbox),
+    # cgroup v2 memory/CPU limits with eBPF device control (runc/crun), virtual networking and NAT, TUN
+    # (rootless networking), pressure stall info, transparent huge pages (madvise: databases and ML opt in).
+    # Unprivileged BPF stays off by default (BPF_UNPRIV_DEFAULT_OFF + sysctl); USER_NS is a deliberate
+    # trade-off: see the security notes in STACKS.md.
+    "scripts/config --enable USER_NS --enable MEMCG --enable CFS_BANDWIDTH --enable CGROUP_BPF --enable BPF_SYSCALL --enable BPF_JIT --enable PSI --enable CGROUP_HUGETLB --enable SCHED_AUTOGROUP --module VETH --module BRIDGE --module BRIDGE_NETFILTER --enable BRIDGE_VLAN_FILTERING --module MACVLAN --module IPVLAN --module VXLAN --module DUMMY --module TUN --module NFT_NAT --module NFT_MASQ --module NFT_REDIR --module NFT_COMPAT --module NFT_REJECT --module IP_NF_NAT --module IP_NF_TARGET_MASQUERADE --module NETFILTER_XT_MATCH_COMMENT --module NETFILTER_XT_MATCH_MULTIPORT --module NETFILTER_XT_MATCH_ADDRTYPE --module NETFILTER_XT_TARGET_MASQUERADE --module NETFILTER_XT_MARK --module NETFILTER_XT_TARGET_REDIRECT --enable TRANSPARENT_HUGEPAGE --enable TRANSPARENT_HUGEPAGE_MADVISE --enable NUMA_BALANCING --enable KSM --enable MEMORY_FAILURE --enable USERFAULTFD --enable IO_URING --enable CHECKPOINT_RESTORE --enable EPOLL --enable EVENTFD --enable POSIX_MQUEUE --enable SYSVIPC",
+    # Encrypted root (LUKS2 via dm-crypt, built in so the initramfs needs no modules) and Secure Boot:
+    # lockdown engages by itself when the firmware booted us with Secure Boot; modules are signed by an
+    # ephemeral build key (MODULE_SIG, not forced) so lockdown still lets udev load them.
+    "scripts/config --enable MD --enable BLK_DEV_DM --enable DM_CRYPT --enable CRYPTO_XTS --enable CRYPTO_AES_NI_INTEL --enable CRYPTO_USER_API_SKCIPHER --enable CRYPTO_USER_API_HASH --enable CRYPTO_ESSIV --enable CRYPTO_SHA256 --enable SECURITY --enable SECURITY_LOCKDOWN_LSM --enable SECURITY_LOCKDOWN_LSM_EARLY --enable LOCK_DOWN_IN_EFI_SECURE_BOOT --enable MODULE_SIG --enable MODULE_SIG_ALL --enable MODULE_SIG_SHA512 --enable EFI_STUB --module EFIVAR_FS",
+    "make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig",
+    "make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j${JOBS:-4} Image dtbs modules",
+    "install -D arch/arm64/boot/Image $DESTDIR/boot/vmlinuz-rpi",
+    "for d in arch/arm64/boot/dts/broadcom/bcm2710-rpi-*.dtb arch/arm64/boot/dts/broadcom/bcm2711-rpi-*.dtb arch/arm64/boot/dts/broadcom/bcm2712-rpi-*.dtb; do [ -e \"$d\" ] && install -D -m 644 \"$d\" $DESTDIR/boot/$(basename $d); done; true",
+    "PATH=\"/usr/sbin:/sbin:$PATH\" make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules_install INSTALL_MOD_PATH=$DESTDIR",
+    "install -D .config $DESTDIR/boot/config-rpi-$(make -s ARCH=arm64 kernelrelease)",
+]

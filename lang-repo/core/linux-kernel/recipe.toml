@@ -40,6 +40,10 @@ steps = [
     # Unprivileged BPF stays off by default (BPF_UNPRIV_DEFAULT_OFF + sysctl); USER_NS is a deliberate
     # trade-off: see the security notes in STACKS.md.
     "scripts/config --enable USER_NS --enable MEMCG --enable CFS_BANDWIDTH --enable CGROUP_BPF --enable BPF_SYSCALL --enable BPF_JIT --enable PSI --enable CGROUP_HUGETLB --enable SCHED_AUTOGROUP --module VETH --module BRIDGE --module BRIDGE_NETFILTER --enable BRIDGE_VLAN_FILTERING --module MACVLAN --module IPVLAN --module VXLAN --module DUMMY --module TUN --module NFT_NAT --module NFT_MASQ --module NFT_REDIR --module NFT_COMPAT --module NFT_REJECT --module IP_NF_NAT --module IP_NF_TARGET_MASQUERADE --module NETFILTER_XT_MATCH_COMMENT --module NETFILTER_XT_MATCH_MULTIPORT --module NETFILTER_XT_MATCH_ADDRTYPE --module NETFILTER_XT_TARGET_MASQUERADE --module NETFILTER_XT_MARK --module NETFILTER_XT_TARGET_REDIRECT --enable TRANSPARENT_HUGEPAGE --enable TRANSPARENT_HUGEPAGE_MADVISE --enable NUMA_BALANCING --enable KSM --enable MEMORY_FAILURE --enable USERFAULTFD --enable IO_URING --enable CHECKPOINT_RESTORE --enable EPOLL --enable EVENTFD --enable POSIX_MQUEUE --enable SYSVIPC",
+    # Encrypted root (LUKS2 via dm-crypt, built in so the initramfs needs no modules) and Secure Boot:
+    # lockdown engages by itself when the firmware booted us with Secure Boot; modules are signed by an
+    # ephemeral build key (MODULE_SIG, not forced) so lockdown still lets udev load them.
+    "scripts/config --enable MD --enable BLK_DEV_DM --enable DM_CRYPT --enable CRYPTO_XTS --enable CRYPTO_AES_NI_INTEL --enable CRYPTO_USER_API_SKCIPHER --enable CRYPTO_USER_API_HASH --enable CRYPTO_ESSIV --enable CRYPTO_SHA256 --enable SECURITY --enable SECURITY_LOCKDOWN_LSM --enable SECURITY_LOCKDOWN_LSM_EARLY --enable LOCK_DOWN_IN_EFI_SECURE_BOOT --enable MODULE_SIG --enable MODULE_SIG_ALL --enable MODULE_SIG_SHA512 --enable EFI_STUB --module EFIVAR_FS",
     "command -v zstd >/dev/null && scripts/config --enable KERNEL_ZSTD || true",
     "[ -z \"$FEATURE_FLAGS\" ] || scripts/config $FEATURE_FLAGS",
     "make olddefconfig",
