@@ -5,3 +5,4 @@ packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "a
 max_mb = 85
 apk = ["sgdisk", "e2fsprogs", "xfsprogs", "btrfs-progs", "f2fs-tools", "dosfstools", "blkid"]
 editions = ["desktop", "gaming"]
+default_edition = "desktop"

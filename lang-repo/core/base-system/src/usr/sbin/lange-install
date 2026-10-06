@@ -51,7 +51,8 @@ if [ -z "$ED" ]; then
         say ""
         say "The base system is small. Pick an edition now, or choose base and add whatever you need after the first boot"
         say "(doas lange-stack list: editions, databases, AI, containers, blockchain)."
-        printf 'Edition: base (minimal), %s [base]: ' "$*"; read -r ED; ED=${ED:-base}
+        DEF=base; [ -r "$EDDIR/default" ] && DEF=$(cat "$EDDIR/default")   # this ISO's own kind of system
+        printf 'Edition: base (minimal), %s [%s]: ' "$*" "$DEF"; read -r ED; ED=${ED:-$DEF}
     else ED=base; fi
 fi
 [ "$ED" = base ] || [ -r "$EDDIR/$ED.apk" ] || die "unknown edition '$ED'"

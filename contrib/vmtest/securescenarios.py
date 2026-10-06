@@ -39,6 +39,8 @@ else:
     log("check (esperado rc=0):",run("doas lange-secureboot check; echo rc=$?",60)[-80:].replace("\n"," | "))
     log("audit Boot:",run("doas lange-audit 2>&1 | sed -n '/^Boot/,/^Kernel/p'",90)[-330:].replace("\n"," | "))
     log("servico:",run("rc-update show default | grep secureboot",20,False)[-120:].replace("\n"," | "))
+    send("cat > /tmp/rogue.sh <<'EOF'\ncd /etc/lange/secureboot\nopenssl req -new -x509 -newkey rsa:2048 -nodes -sha256 -days 30 -subj /CN=rogue/ -keyout /tmp/r.key -out /tmp/r.crt 2>/dev/null\ncert-to-efi-sig-list -g $(cat guid) /tmp/r.crt /tmp/r.esl\nsign-efi-sig-list -a -k KEK.key -c KEK.crt db /tmp/r.esl /tmp/r.auth >/dev/null\nefi-updatevar -a -f /tmp/r.auth db\nlange-secureboot check --quiet; echo check-rc=$?\ncut -c1-110 /run/lange-secureboot-alert\nEOF\n"); time.sleep(1); rd(1)
+    log("db com UMA CHAVE EXTRA (esperado rc=1 e 'db differs'):",run("doas sh /tmp/rogue.sh",120)[-380:].replace("\n"," | "))
     run("doas poweroff",20); time.sleep(8)
     log("== as chaves do firmware sao apagadas (variaveis limpas): alerta alto")
     shutil.copy('/usr/share/OVMF/OVMF_VARS_4M.fd',D+'/vars.fd')

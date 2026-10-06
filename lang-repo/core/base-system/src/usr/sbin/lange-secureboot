@@ -85,6 +85,9 @@ build_uki() {
 clean_cmdline() {
     out=""; dropped=""
     for a in $1; do
+        # the kernel parses quotes and escapes, this loop splits on spaces: LangeOS writes neither, so anything with a
+        # character outside this small set is refused rather than interpreted twice differently
+        case "$a" in *[!A-Za-z0-9=/._:,@+-]*) dropped="$dropped $a"; continue ;; esac
         case "$a" in
             initrd=*|BOOT_IMAGE=*) ;;
             root=*|rootfstype=*|rootflags=*|lange.crypt=*|console=*|loglevel=*|rw|ro|quiet|init=/bin/busybox|init) out="$out $a" ;;
@@ -180,12 +183,31 @@ root_encrypted() { awk '$2=="/" {print $1}' /proc/mounts | grep -q '^/dev/mapper
 # Secure Boot only protects while the firmware still enforces it. Whoever can open the firmware menu can clear the
 # keys (the UEFI design: only a firmware password stops that), so the system notices and says so loudly instead of
 # pretending: this runs at every boot (service lange-secureboot-check), in lange-audit and at login.
+# The firmware must hold exactly the keys LangeOS enrolled: Secure Boot "on" is worthless if the platform key was
+# replaced or an extra key was added to db by someone at the firmware menu.
+var_payload() {   # $1 = name, $2 = vendor guid; the first 4 bytes of an efivarfs file are the attributes
+    tail -c +5 "/sys/firmware/efi/efivars/$1-$2" 2>/dev/null
+}
+keys_ok() {
+    G=8be4df61-93ca-11d2-aa0d-00e098032b8c; IG=d719b2cb-3d3a-4596-a3bc-dad00e67656f
+    [ -r "$D/db.esl" ] && [ -r "$D/PK.esl" ] && [ -r "$D/KEK.esl" ] || return 0   # keys from before this check: nothing to compare
+    for kv in "PK:$G:PK" "KEK:$G:KEK" "db:$IG:db"; do
+        n=${kv%%:*}; r=${kv#*:}; g=${r%%:*}; f=${r#*:}
+        var_payload "$n" "$g" | cmp -s - "$D/$f.esl" || { KEYS_BAD="$n"; return 1; }
+    done
+    return 0
+}
 check() {
     [ -e "$D/enabled" ] || exit 0
     state >/dev/null 2>&1 || true
     sb=$(efivar SecureBoot); sm=$(efivar SetupMode)
-    if [ "$sb" = 1 ] && [ "$sm" != 1 ]; then rm -f /run/lange-secureboot-alert; exit 0; fi
-    msg="SECURE BOOT IS OFF OR ITS KEYS WERE CLEARED: the signed boot chain is no longer enforced. The firmware settings were changed (or the machine was opened). Do not trust this boot: re-enable Secure Boot in the firmware menu and run  doas lange-secureboot enable  (Setup Mode) again."
+    KEYS_BAD=
+    if [ "$sb" = 1 ] && [ "$sm" != 1 ] && keys_ok; then rm -f /run/lange-secureboot-alert; exit 0; fi
+    if [ "$sb" = 1 ] && [ "$sm" != 1 ]; then
+        msg="THE SECURE BOOT KEYS IN THE FIRMWARE ARE NOT THE ONES LANGEOS ENROLLED ($KEYS_BAD differs): someone replaced or added a key, so a boot chain signed by someone else would pass. Do not trust this machine until you checked the firmware settings; then clear the keys (Setup Mode) and run  doas lange-secureboot enable  again."
+    else
+        msg="SECURE BOOT IS OFF OR ITS KEYS WERE CLEARED: the signed boot chain is no longer enforced. The firmware settings were changed (or the machine was opened). Do not trust this boot: re-enable Secure Boot in the firmware menu and run  doas lange-secureboot enable  (Setup Mode) again."
+    fi
     printf '%s\n' "$msg" > /run/lange-secureboot-alert; chmod 644 /run/lange-secureboot-alert
     command -v logger >/dev/null && logger -p auth.crit -t lange-secureboot "$msg"
     [ "$1" = --quiet ] || echo "$msg" >&2

@@ -33,6 +33,8 @@ struct Manifest {
     /// graphical kernel and the desktop session. Embedded for `lange-stack install EDITION`.
     #[serde(default)]
     lang_packages: Vec<String>,
+    /// The edition lange-install proposes by default on this ISO (one ISO per kind of system: server, desktop, gaming).
+    default_edition: Option<String>,
     /// OpenRC services to enable, as "<runlevel>:<service>" (e.g. "default:dropbear").
     #[serde(default)]
     services: Vec<String>,
@@ -330,7 +332,7 @@ fn merged(images: &Path, name: &str) -> Result<Manifest> {
 }
 
 /// Write each edition's package and service lists where lange-install finds them.
-fn embed_editions(images: &Path, stage: &Path, editions: &[String]) -> Result<()> {
+fn embed_editions(images: &Path, stage: &Path, editions: &[String], default: Option<&str>) -> Result<()> {
     let dir = stage.join("usr/share/lange/editions");
     for ed in editions {
         let em = merged(images, ed)?;
@@ -338,6 +340,11 @@ fn embed_editions(images: &Path, stage: &Path, editions: &[String]) -> Result<()
         std::fs::write(dir.join(format!("{ed}.apk")), em.apk.join("\n") + "\n")?;
         std::fs::write(dir.join(format!("{ed}.services")), em.services.join("\n") + "\n")?;
         std::fs::write(dir.join(format!("{ed}.lang")), em.lang_packages.join("\n") + if em.lang_packages.is_empty() { "" } else { "\n" })?;
+    }
+    if let Some(d) = default {
+        ensure!(editions.iter().any(|e| e == d), "default_edition '{d}' is not one of the editions of this image");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("default"), format!("{d}\n"))?;
     }
     Ok(())
 }
@@ -474,7 +481,7 @@ pub fn build(root: &Path, images: &Path, target: &str, out: Option<PathBuf>, pro
         std::fs::copy(lb, stage_dir.join("usr/bin/lang"))?;
         std::fs::set_permissions(stage_dir.join("usr/bin/lang"), std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     }
-    embed_editions(images, &stage_dir, &m.editions)?;
+    embed_editions(images, &stage_dir, &m.editions, m.default_edition.as_deref())?;
     enable_services(&stage_dir, &m.services)?;
     provision(&stage_dir, prov)?;
     prune_tree(&stage_dir, &m.prune)?;

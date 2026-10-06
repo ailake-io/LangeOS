@@ -13,10 +13,10 @@ Requisitos mínimos da máquina (ou VM): 1 GB de RAM (server) / 2 GB (desktop), 
 
 > A ISO é para **x86_64**. Raspberry Pi tem imagem própria (`pi`, beta, só testada em QEMU; seção 9).
 
-**O que foi testado:** tudo abaixo foi verificado em **QEMU/KVM** (BIOS e UEFI). **VirtualBox e hardware real não
-foram testados**: a seção 1 foi escrita a partir das configurações padrão do VirtualBox e pode precisar de ajuste.
+**O que foi testado:** QEMU/KVM (BIOS e UEFI) e **VirtualBox 7.2.6** (instalar, bootar e `lange-audit`; sessão
+gráfica no desktop e no gaming; Steam instalada no gaming). **Hardware real não foi testado.**
 
-## 1. VirtualBox (passo a passo, não testado)
+## 1. VirtualBox (passo a passo, testado)
 
 1. **Nova máquina** → Nome `LangeOS`, ISO: a ISO escolhida, Tipo `Linux`, Versão `Other Linux (64-bit)`.
    Marque **Skip Unattended Installation**.
@@ -25,7 +25,7 @@ foram testados**: a seção 1 foi escrita a partir das configurações padrão d
 4. Antes de iniciar, em **Configurações**:
    - *Sistema → Placa-mãe*: **Habilitar EFI** é opcional. Funciona com BIOS (padrão) e com EFI; use o mesmo modo
      na instalação e nos boots seguintes.
-   - *Tela*: Controlador gráfico **VMSVGA**, memória de vídeo 64 MB ou mais (desktop). Não ligue a aceleração 3D.
+   - *Tela*: Controlador gráfico **VMSVGA**, memória de vídeo **128 MB** (desktop). Não ligue a aceleração 3D.
    - *Armazenamento*: a ISO no leitor óptico; controlador SATA (padrão).
    - *Rede*: NAT (padrão) com adaptador **Intel PRO/1000 MT Desktop** serve; precisa de DHCP.
 5. Inicie. O GRUB mostra "LangeOS (live)" e entra sozinho em 3 segundos.
