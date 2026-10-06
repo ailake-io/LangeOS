@@ -176,6 +176,9 @@ else
     BOOTLINE="root=PARTUUID=$PARTUUID rootfstype=$FS rw console=tty0 console=ttyS0,115200 init=/bin/busybox init"
     INITRD=
 fi
+# the canonical kernel command line, on the root filesystem: lange-secureboot signs THIS (never what happens to be
+# on the running command line, which could have been edited in the boot menu)
+mkdir -p "$TARGET/etc/lange"; printf '%s\n' "$BOOTLINE" > "$TARGET/etc/lange/cmdline"; chmod 644 "$TARGET/etc/lange/cmdline"
 cat > "$TARGET/boot/grub/grub.cfg" <<EOF
 serial --unit=0 --speed=115200
 terminal_input serial console

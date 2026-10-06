@@ -75,9 +75,10 @@ build_uki() {
     sbsign --key "$D/db.key" --cert "$D/db.crt" --output "$out.new" "$t/uki.efi" >/dev/null 2>&1 || { rm -rf "$t" "$out.new"; die "could not sign the image for $v"; }
     mv "$out.new" "$out"; rm -rf "$t"
 }
-# The command line is signed for good, so it must never come from an unverified source. Only arguments LangeOS
-# itself writes are kept; anything else on the running command line (for instance something typed into the GRUB
-# menu by whoever had the keyboard) is dropped. Your own extra arguments go in /etc/lange/cmdline.extra (a file on
+# The command line is signed for good, so it must never come from an unverified source: it is read from
+# /etc/lange/cmdline (written by lange-install on the root filesystem), not from the running command line, which
+# could have been edited in the boot menu by whoever had the keyboard. As a second barrier only arguments LangeOS
+# itself writes are kept. Your own extra arguments go in /etc/lange/cmdline.extra (a file on
 # the root filesystem, so it is as trusted as root).
 clean_cmdline() {
     out=""; dropped=""
@@ -101,7 +102,13 @@ publish() {
     esp_rw
     mkdir -p "$ESPD"
     # the command line comes from the running system, filtered (see clean_cmdline)
-    base=$(clean_cmdline "$(cat /proc/cmdline)")
+    if [ -r /etc/lange/cmdline ]; then
+        base=$(clean_cmdline "$(cat /etc/lange/cmdline)")   # written by lange-install, on the root filesystem
+    else   # installs made before this file existed: the running command line, filtered, and you are told
+        echo "lange-secureboot: /etc/lange/cmdline is missing; using the running command line. Check it, then save it there:" >&2
+        base=$(clean_cmdline "$(cat /proc/cmdline)"); echo "  $base" >&2
+        [ -n "$LANGE_CMDLINE_OK" ] || die "refusing to sign a command line that was not set by the installer (re-run with LANGE_CMDLINE_OK=1 after checking it, or write it to /etc/lange/cmdline)"
+    fi
     [ -r /etc/lange/cmdline.extra ] && base="$base $(tr '\n' ' ' < /etc/lange/cmdline.extra | sed 's/ *$//')"
     src=$(awk '$2=="/boot/efi" {print $1}' /proc/mounts | head -n1); sb=$(basename "$src")
     part=$(cat "/sys/class/block/$sb/partition"); disk=/dev/$(basename "$(readlink -f "/sys/class/block/$sb/..")")

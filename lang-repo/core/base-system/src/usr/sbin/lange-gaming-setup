@@ -24,7 +24,9 @@ Categories=Game;
 Terminal=false
 E
 # Steam Input (controllers) needs /dev/uinput, loaded on every boot
-mkdir -p /etc/local.d; printf '#!/bin/sh\nmodprobe uinput 2>/dev/null\n' > /etc/local.d/50-uinput.start; chmod 755 /etc/local.d/50-uinput.start; modprobe uinput 2>/dev/null
+# The module is loaded at boot, and the node is then handed to the input group (what the steam-devices udev rule
+# does when the module is already there at udev time: here it is not, so udev re-reads the rules after loading it).
+mkdir -p /etc/local.d; printf '#!/bin/sh\nmodprobe uinput 2>/dev/null\nudevadm trigger --subsystem-match=misc --action=add 2>/dev/null\nudevadm settle 2>/dev/null\n[ -e /dev/uinput ] && chgrp input /dev/uinput && chmod 0660 /dev/uinput\n' > /etc/local.d/50-uinput.start; chmod 755 /etc/local.d/50-uinput.start; modprobe uinput 2>/dev/null; [ -e /dev/uinput ] && chgrp input /dev/uinput && chmod 0660 /dev/uinput
 {
     echo "== $(date) lange-gaming-setup"
     flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || exit 1
