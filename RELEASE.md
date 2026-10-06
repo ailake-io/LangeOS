@@ -19,7 +19,7 @@ performance e tamanho. O que não está abaixo em "Entra" fica para depois da 1.
 | Personalização | desktop em texto simples (temas, programas, atalhos), visual próprio LangeOS (verde-azulado escuro) | pronto (VM): temas lange, midnight e paper, painel e launcher verificados |
 | **Criptografia de disco** | `lange-install --encrypt`: raiz em LUKS2 (dm-crypt no kernel), `/boot` separado, initramfs próprio (`lange-mkinitramfs`) | pronto (VM, BIOS): instala, pede a senha no boot, `lange-audit` passa |
 | **Secure Boot** | `lange-stack install secureboot` + `lange-secureboot enable`: suas próprias chaves, kernel assinado iniciado direto pelo firmware, *lockdown* do kernel | pronto (VM/OVMF): bota assinado, recusa kernel adulterado. A linha de comando fica na entrada do firmware (não assinada) |
-| **Servidor de arquivos** | stacks `samba` (SMB3, assinatura obrigatória, sem convidado) e `nfs` (só NFSv4) | em teste |
+| **Servidor de arquivos** | stack `samba` (SMB3, assinatura obrigatória, sem convidado); **servidor NFS fora da 1.0** (o `rpcbind` do Alpine falha no musl) | Samba: pronto (VM); NFS: não |
 | **Linguagem Kof** | stack `kof` (compilador no contêiner glibc); programas `--profile freestanding` rodam direto no LangeOS; ver `KOF.md` | pronto (VM) |
 | Raspberry Pi | imagem aarch64 com **kernel próprio** (`linux-kernel-aarch64`, cross-compilado) | beta: só testada em QEMU, sem hardware real |
 
