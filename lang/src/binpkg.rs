@@ -39,9 +39,13 @@ pub struct Unpacked {
 /// A fresh 0700 directory with an unpredictable name (create_dir fails on anything pre-existing).
 pub fn private_tmp_dir(prefix: &str) -> Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
     for attempt in 0..100u32 {
-        let d = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}-{attempt}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("{prefix}-{}-{nanos}-{attempt}", std::process::id()));
         match std::fs::DirBuilder::new().mode(0o700).create(&d) {
             Ok(()) => return Ok(d),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -78,12 +82,28 @@ fn parse_manifest(text: &str) -> Result<Vec<FileEntry>> {
         let (kind, a, b) = (p.next(), p.next(), p.next());
         let (path, kind) = match (kind, a, b) {
             (Some("d"), Some(path), None) => (path, FileKind::Dir),
-            (Some("f"), Some(h), Some(path)) => (path, FileKind::File { sha256: h.to_string() }),
-            (Some("l"), Some(t), Some(path)) => (path, FileKind::Symlink { target: t.to_string() }),
+            (Some("f"), Some(h), Some(path)) => (
+                path,
+                FileKind::File {
+                    sha256: h.to_string(),
+                },
+            ),
+            (Some("l"), Some(t), Some(path)) => (
+                path,
+                FileKind::Symlink {
+                    target: t.to_string(),
+                },
+            ),
             _ => bail!("bad manifest line: {line}"),
         };
-        ensure!(path.starts_with('/') && !path.split('/').any(|c| c == ".."), "unsafe manifest path: {path}");
-        v.push(FileEntry { path: path.to_string(), kind });
+        ensure!(
+            path.starts_with('/') && !path.split('/').any(|c| c == ".."),
+            "unsafe manifest path: {path}"
+        );
+        v.push(FileEntry {
+            path: path.to_string(),
+            kind,
+        });
     }
     Ok(v)
 }
@@ -112,7 +132,8 @@ fn text_entry<W: std::io::Write>(b: &mut tar::Builder<W>, name: &str, text: &str
 /// is computed from the files as they are on disk now.
 pub fn pack(root: &Path, name: &str, out_dir: &Path) -> Result<PathBuf> {
     let pkg = db::get(root, name)?.with_context(|| format!("package '{name}' is not installed"))?;
-    let recipe_text = std::fs::read_to_string(db::pkg_dir(root, name).join("recipe.toml")).unwrap_or_default();
+    let recipe_text =
+        std::fs::read_to_string(db::pkg_dir(root, name).join("recipe.toml")).unwrap_or_default();
     let recipe = toml::from_str::<crate::recipe::Recipe>(&recipe_text).ok();
     let meta = PkgMeta {
         format: FORMAT,
@@ -120,7 +141,10 @@ pub fn pack(root: &Path, name: &str, out_dir: &Path) -> Result<PathBuf> {
         version: pkg.meta.version.clone(),
         release: pkg.meta.release,
         arch: arch().to_string(),
-        description: recipe.as_ref().map(|r| r.package.description.clone()).unwrap_or_default(),
+        description: recipe
+            .as_ref()
+            .map(|r| r.package.description.clone())
+            .unwrap_or_default(),
         features: pkg.meta.features.clone(),
         dependencies: pkg.meta.dependencies.clone(),
         apk_provides: recipe.map(|r| r.package.apk_provides).unwrap_or_default(),
@@ -134,9 +158,22 @@ pub fn pack(root: &Path, name: &str, out_dir: &Path) -> Result<PathBuf> {
         crate::ensure_parent_within_root(root, rel)?;
         let disk = root.join(rel);
         files.push(match &f.kind {
-            FileKind::Dir => FileEntry { path: f.path.clone(), kind: FileKind::Dir },
-            FileKind::File { .. } => FileEntry { path: f.path.clone(), kind: FileKind::File { sha256: sha256_file(&disk)? } },
-            FileKind::Symlink { .. } => FileEntry { path: f.path.clone(), kind: FileKind::Symlink { target: std::fs::read_link(&disk)?.to_string_lossy().into_owned() } },
+            FileKind::Dir => FileEntry {
+                path: f.path.clone(),
+                kind: FileKind::Dir,
+            },
+            FileKind::File { .. } => FileEntry {
+                path: f.path.clone(),
+                kind: FileKind::File {
+                    sha256: sha256_file(&disk)?,
+                },
+            },
+            FileKind::Symlink { .. } => FileEntry {
+                path: f.path.clone(),
+                kind: FileKind::Symlink {
+                    target: std::fs::read_link(&disk)?.to_string_lossy().into_owned(),
+                },
+            },
         });
     }
 
@@ -145,7 +182,10 @@ pub fn pack(root: &Path, name: &str, out_dir: &Path) -> Result<PathBuf> {
     // exclusive, non-following temporary file beside the output (unique name), renamed when complete
     let tmp = out_dir.join(format!(".{}.{}.tmp", file_name(&meta), std::process::id()));
     let _ = std::fs::remove_file(&tmp);
-    let f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
     let enc = zstd::stream::write::Encoder::new(f, 12)?.auto_finish();
     let mut b = tar::Builder::new(enc);
     text_entry(&mut b, ".LANG/meta.toml", &toml::to_string_pretty(&meta)?)?;
@@ -170,13 +210,16 @@ pub fn pack(root: &Path, name: &str, out_dir: &Path) -> Result<PathBuf> {
 }
 
 fn safe(path: &Path) -> bool {
-    path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    path.components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
 /// Extract `file` into `staging` (which must be empty/new) and verify it against its manifest.
 pub fn unpack(file: &Path, staging: &Path) -> Result<Unpacked> {
     std::fs::create_dir_all(staging)?;
-    let dec = zstd::stream::read::Decoder::new(std::fs::File::open(file).with_context(|| file.display().to_string())?)?;
+    let dec = zstd::stream::read::Decoder::new(
+        std::fs::File::open(file).with_context(|| file.display().to_string())?,
+    )?;
     let mut ar = tar::Archive::new(dec);
     ar.set_preserve_permissions(true);
     ar.set_preserve_ownerships(false);
@@ -200,11 +243,23 @@ pub fn unpack(file: &Path, staging: &Path) -> Result<Unpacked> {
             }
             continue;
         }
-        ensure!(kind.is_file() || kind.is_dir() || kind.is_symlink(), "unsupported entry type for {}", path.display());
-        ensure!(e.unpack_in(staging)?, "entry escapes the staging directory: {}", path.display());
+        ensure!(
+            kind.is_file() || kind.is_dir() || kind.is_symlink(),
+            "unsupported entry type for {}",
+            path.display()
+        );
+        ensure!(
+            e.unpack_in(staging)?,
+            "entry escapes the staging directory: {}",
+            path.display()
+        );
     }
     let meta = meta.context("package has no .LANG/meta.toml")?;
-    ensure!(meta.format == FORMAT, "unsupported package format {}", meta.format);
+    ensure!(
+        meta.format == FORMAT,
+        "unsupported package format {}",
+        meta.format
+    );
     let files = manifest.context("package has no manifest")?;
 
     // every manifest entry must exist exactly as declared, and nothing else may be present
@@ -215,18 +270,36 @@ pub fn unpack(file: &Path, staging: &Path) -> Result<Unpacked> {
         match &f.kind {
             FileKind::Dir => ensure!(disk.is_dir(), "missing directory {}", f.path),
             FileKind::File { sha256 } => {
-                ensure!(disk.is_file() && !disk.is_symlink(), "missing file {}", f.path);
-                ensure!(&sha256_file(&disk)? == sha256, "hash mismatch for {}", f.path);
+                ensure!(
+                    disk.is_file() && !disk.is_symlink(),
+                    "missing file {}",
+                    f.path
+                );
+                ensure!(
+                    &sha256_file(&disk)? == sha256,
+                    "hash mismatch for {}",
+                    f.path
+                );
             }
             FileKind::Symlink { target } => {
-                ensure!(std::fs::read_link(&disk).map(|t| t.to_string_lossy() == target.as_str()).unwrap_or(false), "bad symlink {}", f.path);
+                ensure!(
+                    std::fs::read_link(&disk)
+                        .map(|t| t.to_string_lossy() == target.as_str())
+                        .unwrap_or(false),
+                    "bad symlink {}",
+                    f.path
+                );
             }
         }
     }
     fn walk(dir: &Path, declared: &std::collections::HashSet<PathBuf>) -> Result<()> {
         for e in std::fs::read_dir(dir)? {
             let p = e?.path();
-            ensure!(declared.contains(&p), "file not in the manifest: {}", p.display());
+            ensure!(
+                declared.contains(&p),
+                "file not in the manifest: {}",
+                p.display()
+            );
             if p.is_dir() && !p.is_symlink() {
                 walk(&p, declared)?;
             }
@@ -234,7 +307,11 @@ pub fn unpack(file: &Path, staging: &Path) -> Result<Unpacked> {
         Ok(())
     }
     walk(staging, &declared)?;
-    Ok(Unpacked { meta, recipe: recipe.unwrap_or_default(), files })
+    Ok(Unpacked {
+        meta,
+        recipe: recipe.unwrap_or_default(),
+        files,
+    })
 }
 
 #[cfg(test)]
@@ -256,22 +333,62 @@ pub(crate) mod tests {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
         std::fs::write(root.join("usr/bin/demo"), format!("binary {version}")).unwrap();
-        std::fs::set_permissions(root.join("usr/bin/demo"), std::fs::Permissions::from_mode(0o4755)).unwrap();
+        std::fs::set_permissions(
+            root.join("usr/bin/demo"),
+            std::fs::Permissions::from_mode(0o4755),
+        )
+        .unwrap();
         std::fs::write(root.join("etc/demo.conf"), format!("conf {version}\n")).unwrap();
-        std::fs::set_permissions(root.join("etc/demo.conf"), std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(
+            root.join("etc/demo.conf"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
         std::os::unix::fs::symlink("demo", root.join("usr/bin/demo-link")).unwrap();
         let recipe = tmp(&format!("{tag}-recipe")).join("recipe.toml");
         std::fs::write(&recipe, format!("[package]\nname=\"demo\"\nversion=\"{version}\"\ndescription=\"d\"\nlicense=\"MIT\"\napk_provides=[\"cmd:demo\"]\n[build]\nsteps=[\"true\"]\n")).unwrap();
         let sha = |p: &str| sha256_file(&root.join(p)).unwrap();
         let files = vec![
-            FileEntry { path: "/etc".into(), kind: FileKind::Dir },
-            FileEntry { path: "/etc/demo.conf".into(), kind: FileKind::File { sha256: sha("etc/demo.conf") } },
-            FileEntry { path: "/usr".into(), kind: FileKind::Dir },
-            FileEntry { path: "/usr/bin".into(), kind: FileKind::Dir },
-            FileEntry { path: "/usr/bin/demo".into(), kind: FileKind::File { sha256: sha("usr/bin/demo") } },
-            FileEntry { path: "/usr/bin/demo-link".into(), kind: FileKind::Symlink { target: "demo".into() } },
+            FileEntry {
+                path: "/etc".into(),
+                kind: FileKind::Dir,
+            },
+            FileEntry {
+                path: "/etc/demo.conf".into(),
+                kind: FileKind::File {
+                    sha256: sha("etc/demo.conf"),
+                },
+            },
+            FileEntry {
+                path: "/usr".into(),
+                kind: FileKind::Dir,
+            },
+            FileEntry {
+                path: "/usr/bin".into(),
+                kind: FileKind::Dir,
+            },
+            FileEntry {
+                path: "/usr/bin/demo".into(),
+                kind: FileKind::File {
+                    sha256: sha("usr/bin/demo"),
+                },
+            },
+            FileEntry {
+                path: "/usr/bin/demo-link".into(),
+                kind: FileKind::Symlink {
+                    target: "demo".into(),
+                },
+            },
         ];
-        let meta = db::Meta { name: "demo".into(), version: version.into(), release: 1, installed_at: 0, features: vec![], dependencies: vec![], reason: "explicit".into() };
+        let meta = db::Meta {
+            name: "demo".into(),
+            version: version.into(),
+            release: 1,
+            installed_at: 0,
+            features: vec![],
+            dependencies: vec![],
+            reason: "explicit".into(),
+        };
         db::record_install(&root, &recipe, &meta, &files).unwrap();
         root
     }
@@ -281,17 +398,47 @@ pub(crate) mod tests {
         let root = demo_root("rt", "1.0");
         let out = tmp("rt-out");
         let a = pack(&root, "demo", &out).unwrap();
-        assert!(a.file_name().unwrap().to_str().unwrap().starts_with("demo-1.0-r1-"));
+        assert!(a
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("demo-1.0-r1-"));
         let first = std::fs::read(&a).unwrap();
         let b = pack(&root, "demo", &out).unwrap();
-        assert_eq!(first, std::fs::read(&b).unwrap(), "same files must pack to the same bytes");
+        assert_eq!(
+            first,
+            std::fs::read(&b).unwrap(),
+            "same files must pack to the same bytes"
+        );
         let stage = tmp("rt-stage");
         let u = unpack(&a, &stage).unwrap();
         assert_eq!(u.meta.name, "demo");
         assert_eq!(u.meta.apk_provides, vec!["cmd:demo".to_string()]);
-        assert_eq!(std::fs::metadata(stage.join("usr/bin/demo")).unwrap().permissions().mode() & 0o7777, 0o4755, "setuid survives");
-        assert_eq!(std::fs::metadata(stage.join("etc/demo.conf")).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(std::fs::read_link(stage.join("usr/bin/demo-link")).unwrap().to_str().unwrap(), "demo");
+        assert_eq!(
+            std::fs::metadata(stage.join("usr/bin/demo"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o4755,
+            "setuid survives"
+        );
+        assert_eq!(
+            std::fs::metadata(stage.join("etc/demo.conf"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::read_link(stage.join("usr/bin/demo-link"))
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "demo"
+        );
         assert_eq!(u.files.len(), 6);
     }
 
@@ -305,14 +452,22 @@ pub(crate) mod tests {
         let u = unpack(&good, &stage).unwrap();
         let build = |manifest: String, extra: Option<(&str, &str)>| -> PathBuf {
             let path = out.join("evil.lang");
-            let enc = zstd::stream::write::Encoder::new(std::fs::File::create(&path).unwrap(), 3).unwrap().auto_finish();
+            let enc = zstd::stream::write::Encoder::new(std::fs::File::create(&path).unwrap(), 3)
+                .unwrap()
+                .auto_finish();
             let mut b = tar::Builder::new(enc);
-            text_entry(&mut b, ".LANG/meta.toml", &toml::to_string_pretty(&u.meta).unwrap()).unwrap();
+            text_entry(
+                &mut b,
+                ".LANG/meta.toml",
+                &toml::to_string_pretty(&u.meta).unwrap(),
+            )
+            .unwrap();
             text_entry(&mut b, ".LANG/manifest", &manifest).unwrap();
             let mut h = tar::Header::new_gnu();
             h.set_size(5);
             h.set_mode(0o644);
-            b.append_data(&mut h, "etc/demo.conf", &b"hello"[..]).unwrap();
+            b.append_data(&mut h, "etc/demo.conf", &b"hello"[..])
+                .unwrap();
             if let Some((p, c)) = extra {
                 let mut h = tar::Header::new_gnu();
                 h.set_size(c.len() as u64);
@@ -322,8 +477,15 @@ pub(crate) mod tests {
             b.into_inner().unwrap();
             path
         };
-        let wrong = build("f 0000000000000000000000000000000000000000000000000000000000000000 /etc/demo.conf\n".into(), None);
-        assert!(unpack(&wrong, &tmp("bad-s1")).unwrap_err().to_string().contains("hash mismatch"));
+        let wrong = build(
+            "f 0000000000000000000000000000000000000000000000000000000000000000 /etc/demo.conf\n"
+                .into(),
+            None,
+        );
+        assert!(unpack(&wrong, &tmp("bad-s1"))
+            .unwrap_err()
+            .to_string()
+            .contains("hash mismatch"));
         let right = sha256_file(&stage.join("etc/demo.conf")).unwrap();
         let _ = right;
         let hello_sha = {
@@ -331,8 +493,14 @@ pub(crate) mod tests {
             std::fs::write(t.join("x"), "hello").unwrap();
             sha256_file(&t.join("x")).unwrap()
         };
-        let extra = build(format!("f {hello_sha} /etc/demo.conf\n"), Some(("etc/hidden", "x")));
-        assert!(unpack(&extra, &tmp("bad-s2")).unwrap_err().to_string().contains("not in the manifest"));
+        let extra = build(
+            format!("f {hello_sha} /etc/demo.conf\n"),
+            Some(("etc/hidden", "x")),
+        );
+        assert!(unpack(&extra, &tmp("bad-s2"))
+            .unwrap_err()
+            .to_string()
+            .contains("not in the manifest"));
         // no manifest path may climb out
         assert!(parse_manifest("f 00 /etc/../../x\n").is_err());
         assert!(parse_manifest("f 00 relative\n").is_err());

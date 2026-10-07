@@ -17,7 +17,11 @@ fn tokens(v: &str) -> Vec<Tok> {
     let mut numeric = false;
     let flush = |cur: &mut String, numeric: bool, out: &mut Vec<Tok>| {
         if !cur.is_empty() {
-            out.push(if numeric { Tok::Num(cur.trim_start_matches('0').to_string()) } else { Tok::Alpha(cur.clone()) });
+            out.push(if numeric {
+                Tok::Num(cur.trim_start_matches('0').to_string())
+            } else {
+                Tok::Alpha(cur.clone())
+            });
             cur.clear();
         }
     };
@@ -60,9 +64,9 @@ pub fn cmp(a: &str, b: &str) -> Ordering {
             // numbers sort after letters at the same position (1.2.0 > 1.2.rc)
             (Some(Tok::Num(_)), Some(Tok::Alpha(_))) => return Ordering::Greater,
             (Some(Tok::Alpha(_)), Some(Tok::Num(_))) => return Ordering::Less,
-            (Some(Tok::Alpha(_)), None) => return Ordering::Less,   // pre-release suffix
+            (Some(Tok::Alpha(_)), None) => return Ordering::Less, // pre-release suffix
             (None, Some(Tok::Alpha(_))) => return Ordering::Greater,
-            (Some(Tok::Num(_)), None) => return Ordering::Greater,  // extra numeric component
+            (Some(Tok::Num(_)), None) => return Ordering::Greater, // extra numeric component
             (None, Some(Tok::Num(_))) => return Ordering::Less,
             (None, None) => {}
         }

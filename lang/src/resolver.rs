@@ -23,7 +23,15 @@ pub fn resolve(
     let mut order = Vec::new();
     let mut visited = HashSet::new();
     let mut stack = Vec::new();
-    visit(repo, target, enable, disable, &mut stack, &mut visited, &mut order)?;
+    visit(
+        repo,
+        target,
+        enable,
+        disable,
+        &mut stack,
+        &mut visited,
+        &mut order,
+    )?;
     Ok(order)
 }
 
@@ -47,8 +55,7 @@ fn visit(
         );
     }
     let path = repo.join(name).join("recipe.toml");
-    let recipe = Recipe::load(&path)
-        .with_context(|| format!("resolving dependency '{}'", name))?;
+    let recipe = Recipe::load(&path).with_context(|| format!("resolving dependency '{}'", name))?;
     if recipe.package.name != name {
         bail!(
             "recipe name mismatch: dir '{}' but package.name is '{}'",
@@ -69,10 +76,6 @@ fn visit(
     stack.pop();
 
     visited.insert(name.to_string());
-    order.push(Node {
-        recipe,
-        path,
-        deps,
-    });
+    order.push(Node { recipe, path, deps });
     Ok(())
 }

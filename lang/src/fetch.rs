@@ -12,7 +12,7 @@ pub fn download_and_verify(url: &str, expected_sha256: &str, output_path: &str) 
     let response = ureq::get(url)
         .timeout(SOURCE_TIMEOUT)
         .call()
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+        .map_err(|e| io::Error::other(e.to_string()))?;
     if response
         .header("Content-Length")
         .and_then(|v| v.parse::<u64>().ok())

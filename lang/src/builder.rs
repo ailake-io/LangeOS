@@ -201,7 +201,11 @@ fn extract(tarball: &Path, dest: &Path) -> Result<()> {
         );
         if let Err(e) = decompressed {
             let _ = std::fs::remove_file(&unpacked);
-            return Err(anyhow::anyhow!("xz decompression of {} failed: {}", name, e));
+            return Err(anyhow::anyhow!(
+                "xz decompression of {} failed: {}",
+                name,
+                e
+            ));
         }
         drop(output);
         let f = std::fs::File::open(&unpacked)?;
@@ -317,6 +321,18 @@ fn ensure_safe_archive_path(path: &Path, initial_depth: usize) -> Result<()> {
     Ok(())
 }
 
+/// Tarballs conventionally contain a single top-level directory; if so, build
+/// steps run inside it.
+fn single_dir(dir: &Path) -> Result<Option<PathBuf>> {
+    let entries: Vec<std::fs::DirEntry> =
+        std::fs::read_dir(dir)?.collect::<std::io::Result<_>>()?;
+    if entries.len() == 1 && entries[0].path().is_dir() {
+        Ok(Some(entries[0].path()))
+    } else {
+        Ok(None)
+    }
+}
+
 #[cfg(test)]
 mod archive_tests {
     use super::*;
@@ -347,17 +363,5 @@ mod archive_tests {
         assert!(unpack_archive(std::io::Cursor::new(bytes), &base.join("out")).is_err());
         assert!(!base.join("outside").exists());
         std::fs::remove_dir_all(base).unwrap();
-    }
-}
-
-/// Tarballs conventionally contain a single top-level directory; if so, build
-/// steps run inside it.
-fn single_dir(dir: &Path) -> Result<Option<PathBuf>> {
-    let entries: Vec<std::fs::DirEntry> =
-        std::fs::read_dir(dir)?.collect::<std::io::Result<_>>()?;
-    if entries.len() == 1 && entries[0].path().is_dir() {
-        Ok(Some(entries[0].path()))
-    } else {
-        Ok(None)
     }
 }

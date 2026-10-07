@@ -81,7 +81,12 @@ impl Recipe {
 
     pub fn all_deps(&self) -> Vec<String> {
         let mut deps: Vec<String> = Vec::new();
-        for dep in self.dependencies.build.iter().chain(self.dependencies.run.iter()) {
+        for dep in self
+            .dependencies
+            .build
+            .iter()
+            .chain(self.dependencies.run.iter())
+        {
             if !deps.contains(dep) {
                 deps.push(dep.clone());
             }
@@ -103,7 +108,8 @@ mod tests {
         for e in std::fs::read_dir(repo()).unwrap() {
             let dir = e.unwrap().path();
             if dir.join("recipe.toml").exists() {
-                let r = Recipe::load(&dir.join("recipe.toml")).unwrap_or_else(|e| panic!("{}: {e:#}", dir.display()));
+                let r = Recipe::load(&dir.join("recipe.toml"))
+                    .unwrap_or_else(|e| panic!("{}: {e:#}", dir.display()));
                 v.push((dir, r));
             }
         }
@@ -115,17 +121,37 @@ mod tests {
         let all = recipes();
         assert!(all.len() >= 20, "repo looks empty: {}", all.len());
         for (dir, r) in &all {
-            assert_eq!(r.package.name, dir.file_name().unwrap().to_str().unwrap(), "name must match its directory");
-            assert!(!r.build.steps.is_empty(), "{} has no build steps", r.package.name);
+            assert_eq!(
+                r.package.name,
+                dir.file_name().unwrap().to_str().unwrap(),
+                "name must match its directory"
+            );
+            assert!(
+                !r.build.steps.is_empty(),
+                "{} has no build steps",
+                r.package.name
+            );
             for d in r.all_deps() {
-                assert!(repo().join(&d).join("recipe.toml").exists(), "{} depends on missing package {d}", r.package.name);
+                assert!(
+                    repo().join(&d).join("recipe.toml").exists(),
+                    "{} depends on missing package {d}",
+                    r.package.name
+                );
             }
             if let Some(s) = &r.source {
-                assert!(s.sha256.len() == 64 && s.sha256.chars().all(|c| c.is_ascii_hexdigit()), "bad sha256 in {}", r.package.name);
+                assert!(
+                    s.sha256.len() == 64 && s.sha256.chars().all(|c| c.is_ascii_hexdigit()),
+                    "bad sha256 in {}",
+                    r.package.name
+                );
                 // a source shipped inside the repo must match its pinned hash (catches a stale pack.sh run)
                 if !s.url.contains("://") {
                     let got = crate::fetch::sha256_file(&dir.join(&s.url)).unwrap();
-                    assert_eq!(got, s.sha256, "{}: {} does not match its pinned sha256", r.package.name, s.url);
+                    assert_eq!(
+                        got, s.sha256,
+                        "{}: {} does not match its pinned sha256",
+                        r.package.name, s.url
+                    );
                 }
             }
         }
@@ -134,7 +160,8 @@ mod tests {
     #[test]
     fn every_package_resolves_without_cycles() {
         for (_, r) in recipes() {
-            crate::resolver::resolve(&repo(), &r.package.name, &[], &[]).unwrap_or_else(|e| panic!("{}: {e:#}", r.package.name));
+            crate::resolver::resolve(&repo(), &r.package.name, &[], &[])
+                .unwrap_or_else(|e| panic!("{}: {e:#}", r.package.name));
         }
     }
 }

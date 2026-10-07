@@ -48,7 +48,8 @@ fn parse_stanza(text: &str, db: &mut ApkDb) {
         } else if let Some(d) = line.strip_prefix("F:") {
             dir = d.to_string();
         } else if let Some(f) = line.strip_prefix("R:") {
-            db.files.insert(format!("/{}/{}", dir, f).replace("//", "/"), pkg.clone());
+            db.files
+                .insert(format!("/{}/{}", dir, f).replace("//", "/"), pkg.clone());
         }
     }
 }
@@ -76,16 +77,20 @@ pub fn register(root: &Path, name: &str, version: &str, provides: &[String]) -> 
     std::fs::create_dir_all(path.parent().unwrap())?;
     let old = std::fs::read_to_string(&path).unwrap_or_default();
     // Own name (lang-<name>) so apk's solver never treats it as an upgradable repo
-// package; it provides <name>=<version> plus the declared so:/cmd: names.
+    // package; it provides <name>=<version> plus the declared so:/cmd: names.
     // apk rejects stanzas without C: (a SHA-1 in base64); hex digits are valid
     // base64, so a truncated sha256 of name-version is a stable placeholder.
-    let sum: String = Sha256::digest(format!("{name}-{version}")).iter().map(|b| format!("{b:02x}")).collect();
+    let sum: String = Sha256::digest(format!("{name}-{version}"))
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     let stanza = format!(
         "C:Q1{}=\nP:lang-{name}\nV:{version}-r0\nA:x86_64\nS:0\nI:0\n{MARK}\np:{name}={version}-r0 {}\n\n",
         &sum[..27],
         provides.join(" ")
     );
-    std::fs::write(&path, without(&old, name) + &stanza).with_context(|| format!("writing {}", path.display()))?;
+    std::fs::write(&path, without(&old, name) + &stanza)
+        .with_context(|| format!("writing {}", path.display()))?;
     edit_world(root, name, true)
 }
 
@@ -99,7 +104,10 @@ fn edit_world(root: &Path, name: &str, add: bool) -> Result<()> {
         lines.push(&entry);
     }
     std::fs::create_dir_all(path.parent().unwrap())?;
-    std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>())?;
+    std::fs::write(
+        &path,
+        lines.iter().map(|l| format!("{l}\n")).collect::<String>(),
+    )?;
     Ok(())
 }
 
@@ -115,7 +123,9 @@ pub fn unregister(root: &Path, name: &str) -> Result<()> {
 mod tests {
     #[test]
     fn parses_names_and_files() {
-        let db = super::parse("P:curl\nV:1\nF:usr/bin\nR:curl\nF:\nR:top\n\nP:zlib\nF:usr/lib\nR:libz.so\n");
+        let db = super::parse(
+            "P:curl\nV:1\nF:usr/bin\nR:curl\nF:\nR:top\n\nP:zlib\nF:usr/lib\nR:libz.so\n",
+        );
         assert!(db.names.contains("curl") && db.names.contains("zlib"));
         assert_eq!(db.files["/usr/bin/curl"], "curl");
         assert_eq!(db.files["/top"], "curl");

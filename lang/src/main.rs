@@ -953,7 +953,7 @@ mod install_tests {
         let _ = std::fs::remove_dir_all(&base);
         let (root, stage, outside) = (base.join("root"), base.join("stage"), base.join("outside"));
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir_all(&stage.join("escape")).unwrap();
+        std::fs::create_dir_all(stage.join("escape")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         std::fs::write(stage.join("escape/probe"), "must not escape").unwrap();
         std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();

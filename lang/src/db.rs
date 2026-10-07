@@ -201,7 +201,8 @@ fn remove_world(root: &Path, name: &str) -> Result<()> {
 /// Change why a package is installed ("explicit" = you asked for it, "dependency" = pulled in).
 pub fn set_reason(root: &Path, name: &str, reason: &str) -> Result<()> {
     let meta_path = pkg_dir(root, name).join("meta");
-    let text = std::fs::read_to_string(&meta_path).with_context(|| format!("package '{name}' is not installed"))?;
+    let text = std::fs::read_to_string(&meta_path)
+        .with_context(|| format!("package '{name}' is not installed"))?;
     let mut meta: Meta = toml::from_str(&text)?;
     meta.reason = reason.to_string();
     std::fs::write(&meta_path, toml::to_string_pretty(&meta)?)?;

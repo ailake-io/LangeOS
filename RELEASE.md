@@ -50,6 +50,30 @@ assinado (ex.: kernel gráfico) para um sistema que começou mínimo.
 - Diretórios graváveis por todos: só `/tmp` e `/dev/shm`, com sticky bit.
 - Modos corretos: `/etc/shadow` 0600, `/root` 0700.
 
+## Fechamento da release 1.0
+
+Os itens abaixo impedem uma release estável. Formatação e Clippy são verificados pelo CI; o workflow também
+está configurado para consultar advisories RustSec. A consulta não pôde ser executada nesta máquina por falta
+de acesso à rede. Itens que exigem credenciais, infraestrutura ou hardware estão separados para não serem
+confundidos com validações locais.
+
+### Executável neste repositório/CI
+
+- [x] Verificar formatação Rust e Clippy em cada push e pull request.
+- [x] Configurar consulta de advisories RustSec do `Cargo.lock` em CI.
+- [ ] Executar `lange-audit` e instalação/atualização/rollback em VMs BIOS e UEFI no CI.
+- [ ] Comparar artefatos reprodutíveis entre workers independentes e guardar toolchain/entradas do build.
+- [ ] Medir e impor limites de tamanho da ISO desktop, tempo de boot, RAM ociosa e duração de instalação.
+- [ ] Testar falhas durante atualização (interrupção, disco cheio, reinício) e recuperação de Secure Boot/LUKS.
+
+### Depende de ambiente externo
+
+- [ ] Criar e proteger a chave de release offline; publicar chave pública e ensaiar rotação/recuperação.
+- [ ] Hospedar os canais `develop` e `stable`; testar publicação, promoção e expiração do índice com relógio incorreto.
+- [ ] Disponibilizar runners/VMs com namespaces, cgroups e firmware UEFI/TPM para testes integrados.
+- [ ] Validar instalação, Wi-Fi, áudio, GPU, suspensão e recuperação em hardware físico representativo.
+- [ ] Medir desempenho gráfico/jogos e validar os ajustes térmicos e de energia em máquinas reais.
+
 ## Fica para depois da 1.0
 
 Hardware real (nenhum teste fora de VM/QEMU); Pi 5 (mesmo kernel, experimental);
