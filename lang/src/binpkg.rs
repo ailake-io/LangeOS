@@ -130,7 +130,9 @@ pub fn pack(root: &Path, name: &str, out_dir: &Path) -> Result<PathBuf> {
     let mut entries: Vec<&FileEntry> = pkg.files.iter().collect();
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     for f in &entries {
-        let disk = root.join(f.path.trim_start_matches('/'));
+        let rel = Path::new(f.path.trim_start_matches('/'));
+        crate::ensure_parent_within_root(root, rel)?;
+        let disk = root.join(rel);
         files.push(match &f.kind {
             FileKind::Dir => FileEntry { path: f.path.clone(), kind: FileKind::Dir },
             FileKind::File { .. } => FileEntry { path: f.path.clone(), kind: FileKind::File { sha256: sha256_file(&disk)? } },
@@ -151,7 +153,9 @@ pub fn pack(root: &Path, name: &str, out_dir: &Path) -> Result<PathBuf> {
     text_entry(&mut b, ".LANG/manifest", &manifest_text(&files))?;
     for f in &files {
         let rel = f.path.trim_start_matches('/');
-        let disk = root.join(rel);
+        let relative = Path::new(rel);
+        crate::ensure_parent_within_root(root, relative)?;
+        let disk = root.join(relative);
         let md = std::fs::symlink_metadata(&disk).with_context(|| format!("missing {}", f.path))?;
         let mut h = header(&md);
         match &f.kind {

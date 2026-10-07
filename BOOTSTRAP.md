@@ -17,10 +17,13 @@ construídas pelo `lang` ainda): `gcc`, `make`, `bison`, `flex`, `python3`,
 
 Opcional: `kernel.apparmor_restrict_unprivileged_userns=0` (Ubuntu 24.04+) ou o perfil
 `contrib/apparmor/lang-unshare` (não testado; **equivale em exposição** a desligar o sysctl, só para o
-`unshare`: use em máquina de build/dev, não em host compartilhado) para o sandbox de build (`unshare`). Sem isso o `lang` avisa e roda sem isolamento.
-Com ele, cada passo roda com o host e o rootfs alvo **somente-leitura** (só o
-diretório de build, `/tmp` e `/var/tmp` são graváveis) e **sem rede**; receitas que
+`unshare`: use em máquina de build/dev, não em host compartilhado) para o sandbox de build (`unshare`). Sem namespaces, o `lang` falha fechado. Para receitas locais que você confia, o escape hatch explícito é `LANG_ALLOW_UNSANDBOXED=1`.
+Receitas locais sem índice assinado também exigem `LANG_ALLOW_UNSIGNED_REPO=1`; o CI usa essa opção apenas para testar o checkout local. Não use esses overrides com receitas de terceiros.
+Com o sandbox, cada passo roda com o host e o rootfs alvo **somente-leitura** (só o
+diretório de build e tmpfs privados de 512 MiB em `/tmp` e `/var/tmp` são graváveis; os tmpfs são `noexec`) e **sem rede**; receitas que
 precisam baixar algo no build declaram `[build] network = true`.
+O ambiente do build é limpo: HOME e TMPDIR ficam na árvore temporária do pacote, e segredos e sockets da sessão do usuário não são herdados.
+`JOBS` é limitado pelos CPUs e pela memória disponível, incluindo limites de cgroup; isso reduz pressão concorrente, mas não substitui uma quota agregada de RAM/CPU por build. Quando cgroups delegados não estão disponíveis, os limites efetivos são o namespace de processos, os tmpfs limitados, core dumps desativados e descritores limitados.
 
 ## 1. Compilar o `lang`
 
@@ -195,7 +198,7 @@ links do BusyBox via `qemu-aarch64`. Validado só no QEMU `-M raspi3b`: kernel, 
 
 ## 6. CI
 
-`./ci.sh` roda os testes, instala pacotes em dois roots limpos e compara os
+`./ci.sh` roda os testes, verifica a sintaxe dos scripts, instala pacotes em dois roots limpos e compara os
 manifestos de hash (reprodutibilidade). `IMAGES=1 IMAGES_ROOT=<root> ./ci.sh`
 também gera as imagens e aplica os limites. Use `PKGS="..."` com o conjunto
 completo do `core` num runner dedicado (horas, por causa de gcc/binutils).

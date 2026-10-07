@@ -20,7 +20,7 @@ instalado sem assinatura válida; toda atualização pode ser desfeita.
   hash diferente e arquivos fora do manifesto.
 - **`INDEX`** (assinado com minisign): `serial` (nunca diminui: bloqueia **rollback**), `expires` (bloqueia
   índice **congelado/obsoleto**) e, por pacote, versão, release, arquitetura, sha256, tamanho e flags
-  `security` / `reboot`. O cliente confere a assinatura de novo a cada `upgrade`.
+  `security` / `reboot`. O cliente confere a assinatura de novo a cada `upgrade`, rejeita entradas repetidas e caminhos de pacote inesperados, e exige que mudanças no índice avancem o `serial`.
 - **Chave**: a pública fica em `/etc/lang/update.pub` (vem na instalação). A secreta fica **offline**, fora do
   repositório. A chave do repositório hoje é de **desenvolvimento**; antes da 1.0 gerar a chave de release
   num dispositivo offline, publicar a pública e planejar a rotação (duas chaves aceitas durante a troca).

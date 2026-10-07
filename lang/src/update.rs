@@ -14,6 +14,8 @@ use minisign_verify::{PublicKey, Signature};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+const MAX_PACKAGE_DOWNLOAD_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct IndexPkg {
     pub name: String,
@@ -36,22 +38,42 @@ pub struct Index {
 
 pub fn parse_index(text: &str) -> Result<Index> {
     let mut idx = Index::default();
+    let mut saw_serial = false;
+    let mut saw_expires = false;
+    let mut seen_pkgs = std::collections::HashSet::new();
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         let f: Vec<&str> = line.split_whitespace().collect();
         match f.as_slice() {
-            ["serial", n] => idx.serial = n.parse()?,
-            ["expires", n] => idx.expires = n.parse()?,
+            ["serial", n] => {
+                ensure!(!saw_serial, "duplicate serial in INDEX");
+                idx.serial = n.parse()?;
+                ensure!(idx.serial > 0, "INDEX serial must be positive");
+                saw_serial = true;
+            }
+            ["expires", n] => {
+                ensure!(!saw_expires, "duplicate expires in INDEX");
+                idx.expires = n.parse()?;
+                ensure!(idx.expires > 0, "INDEX expiry must be positive");
+                saw_expires = true;
+            }
             ["pkg", name, ver, rel, arch, sha, size, file, rest @ ..] => {
                 let flags = rest.first().copied().unwrap_or("");
+                ensure!(!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"+_.-".contains(&b)), "bad package name in INDEX: {name}");
+                ensure!(!arch.is_empty() && arch.bytes().all(|b| b.is_ascii_alphanumeric() || b"+_.-".contains(&b)), "bad architecture in INDEX: {arch}");
                 ensure!(sha.len() == 64 && sha.chars().all(|c| c.is_ascii_hexdigit()), "bad sha256 for {name}");
-                ensure!(!file.contains('/') && !file.contains(".."), "unsafe file name for {name}");
+                let release: u32 = rel.parse()?;
+                let size: u64 = size.parse()?;
+                ensure!(release > 0 && size > 0, "bad release or size for {name}");
+                ensure!(*file == format!("{name}-{ver}-r{release}-{arch}.lang"), "unsafe package filename for {name}");
+                ensure!(rest.len() <= 1 && flags.split(',').all(|f| f.is_empty() || f == "security" || f == "reboot"), "unknown package flags for {name}");
+                ensure!(seen_pkgs.insert((name.to_string(), arch.to_string())), "duplicate package/architecture entry for {name}");
                 idx.pkgs.push(IndexPkg {
                     name: name.to_string(),
                     version: ver.to_string(),
-                    release: rel.parse()?,
+                    release,
                     arch: arch.to_string(),
                     sha256: sha.to_string(),
-                    size: size.parse()?,
+                    size,
                     file: file.to_string(),
                     security: flags.split(',').any(|x| x == "security"),
                     reboot: flags.split(',').any(|x| x == "reboot"),
@@ -60,6 +82,7 @@ pub fn parse_index(text: &str) -> Result<Index> {
             _ => bail!("bad INDEX line: {line}"),
         }
     }
+    ensure!(saw_serial && saw_expires, "INDEX is missing serial or expires");
     Ok(idx)
 }
 
@@ -111,6 +134,7 @@ pub fn build_repo_index(dir: &Path, serial: u64, expires_days: u64, security: &[
 
 /// Stream `url` into a new file, refusing more than `max` bytes (the size the signed index declares).
 fn download(url: &str, dest: &Path, max: u64) -> Result<u64> {
+    let max = max.min(MAX_PACKAGE_DOWNLOAD_BYTES);
     use std::os::unix::fs::OpenOptionsExt;
     let mut src: Box<dyn Read> = if let Some(path) = url.strip_prefix("file://") {
         Box::new(std::fs::File::open(path).with_context(|| url.to_string())?)
@@ -180,6 +204,11 @@ pub fn sync(root: &Path) -> Result<Index> {
         Err(e) => return Err(e.into()),
     };
     ensure!(idx.serial >= seen, "index serial {} is older than the last one seen ({seen}): possible rollback attack", idx.serial);
+    if seen > 0 && idx.serial == seen {
+        let previous = std::fs::read(st.join("index/INDEX"))
+            .context("serial is present but the previous index is missing")?;
+        ensure!(previous == data, "repository changed INDEX without increasing its serial");
+    }
     std::fs::write(st.join("index/INDEX"), &data)?;
     std::fs::write(st.join("index/INDEX.minisig"), &sig)?;
     std::fs::write(st.join("index.serial"), format!("{}\n", idx.serial))?;
@@ -444,7 +473,9 @@ pub fn install_package(root: &Path, pkgfile: &Path, expect: Option<&Upgrade>) ->
             if !f.path.starts_with("/etc/") {
                 continue;
             }
-            let disk = root.join(f.path.trim_start_matches('/'));
+            let rel = Path::new(f.path.trim_start_matches('/'));
+            crate::ensure_parent_within_root(root, rel)?;
+            let disk = root.join(rel);
             if !disk.is_file() {
                 continue;
             }
@@ -479,7 +510,7 @@ pub fn install_package(root: &Path, pkgfile: &Path, expect: Option<&Upgrade>) ->
         binpkg::pack(root, &name, &rb)?;
     }
 
-    let new_files = crate::install_staging(root, &stage)?;
+    let new_files = crate::install_staging(root, &stage, Some(&name))?;
 
     // files of the old version that the new one does not ship (and nobody else owns)
     if let Some(o) = &old {
@@ -497,7 +528,9 @@ pub fn install_package(root: &Path, pkgfile: &Path, expect: Option<&Upgrade>) ->
             if now.contains(f.path.as_str()) || others.contains(&f.path) || kept.contains(&f.path) {
                 continue;
             }
-            let disk = root.join(f.path.trim_start_matches('/'));
+            let rel = Path::new(f.path.trim_start_matches('/'));
+            crate::ensure_parent_within_root(root, rel)?;
+            let disk = root.join(rel);
             match f.kind {
                 db::FileKind::Dir => dirs.push(disk),
                 _ => {
@@ -507,6 +540,7 @@ pub fn install_package(root: &Path, pkgfile: &Path, expect: Option<&Upgrade>) ->
         }
         dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
         for d in dirs {
+            crate::ensure_parent_within_root(root, d.strip_prefix(root).unwrap_or(&d))?;
             let _ = std::fs::remove_dir(d);
         }
     }

@@ -4,12 +4,15 @@
 #   lange-gaming-tune start     apply        lange-gaming-tune stop    undo zram swap
 #   lange-gaming-tune status    show what is in effect
 # Options in /etc/lange/gaming.conf (shell syntax):
-#   GOVERNOR=auto        auto = performance on desktops, schedutil on laptops (battery present); or any governor name
+#   GOVERNOR=auto        auto = performance on AC, schedutil on battery; or any governor name
 #   ZRAM_PERCENT=50      compressed swap in RAM, as a percentage of RAM; 0 = off. Skipped when a swap already exists
-#   IOSCHED=auto         auto = none for NVMe, mq-deadline for the rest; or a scheduler name; "off" = leave alone
-GOVERNOR=auto; ZRAM_PERCENT=50; IOSCHED=auto
+#   IOSCHED=auto         auto = none for NVMe, mq-deadline for rotating disks, otherwise leave the kernel choice
+#   SPLIT_LOCK_MITIGATE=1 keep the safer kernel default; 0 opts into lower latency for affected games
+GOVERNOR=auto; ZRAM_PERCENT=50; IOSCHED=auto; SPLIT_LOCK_MITIGATE=1
 [ -r /etc/lange/gaming.conf ] && . /etc/lange/gaming.conf
 Z=/sys/block/zram0
+STATE=/run/lange-gaming-tune.state
+umask 077
 zram_on() { grep -q '^/dev/zram0' /proc/swaps 2>/dev/null; }
 case "$1" in
 status)
@@ -20,12 +23,24 @@ status)
     exit 0 ;;
 stop)
     zram_on && swapoff /dev/zram0 2>/dev/null
-    [ -w $Z/reset ] && echo 1 > $Z/reset
+    [ -w "$Z/reset" ] && echo 1 > "$Z/reset"
+    if [ -r "$STATE" ]; then
+        while IFS='=' read -r path value; do [ -w "$path" ] && printf '%s\n' "$value" > "$path" 2>/dev/null; done < "$STATE"
+        rm -f "$STATE"
+    fi
     exit 0 ;;
 start) ;;
 *) echo "usage: lange-gaming-tune start|stop|status"; exit 1 ;;
 esac
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
+if [ ! -e "$STATE" ]; then
+    : > "$STATE"
+    for p in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor /sys/block/*/queue/scheduler /proc/sys/vm/max_map_count /proc/sys/vm/swappiness /proc/sys/kernel/split_lock_mitigate; do
+        [ -r "$p" ] || continue
+        case "$p" in */scheduler) v=$(sed 's/.*\[\(.*\)\].*/\1/' "$p") ;; *) v=$(cat "$p") ;; esac
+        printf '%s=%s\n' "$p" "$v" >> "$STATE"
+    done
+fi
 
 # 1. CPU frequency governor
 g=$GOVERNOR
@@ -52,8 +67,8 @@ if [ "${ZRAM_PERCENT:-0}" -gt 0 ] && [ -z "$(awk 'NR>1' /proc/swaps)" ]; then
     fi
 fi
 sysctl -q -w vm.max_map_count=1048576 vm.swappiness=$sw >/dev/null 2>&1
-# split lock detection penalises some Proton games with a multi-millisecond stall each time: off on a game machine
-sysctl -q -w kernel.split_lock_mitigate=0 >/dev/null 2>&1
+# Keep the security/performance kernel default unless the user opts in to this latency tradeoff.
+[ "$SPLIT_LOCK_MITIGATE" = 0 ] && sysctl -q -w kernel.split_lock_mitigate=0 >/dev/null 2>&1
 
 # 4. I/O scheduler by device type
 if [ "$IOSCHED" != off ]; then
@@ -61,7 +76,10 @@ if [ "$IOSCHED" != off ]; then
         d=$(echo "$q" | cut -d/ -f4)
         case "$d" in loop*|ram*|zram*|dm-*|sr*) continue ;; esac
         s=$IOSCHED
-        if [ "$s" = auto ]; then case "$d" in nvme*) s=none ;; *) s=mq-deadline ;; esac; fi
+        if [ "$s" = auto ]; then
+            case "$d" in nvme*) s=none ;; *) [ "$(cat "/sys/block/$d/queue/rotational" 2>/dev/null)" = 1 ] && s=mq-deadline || s= ;; esac
+        fi
+        [ -n "$s" ] || continue
         grep -qw "$s" "$q" && echo "$s" > "$q" 2>/dev/null
     done
 fi

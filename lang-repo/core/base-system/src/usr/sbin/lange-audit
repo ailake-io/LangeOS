@@ -27,8 +27,8 @@ fi
 # listeners bound to every address must be in ALLOWED_PORTS; loopback-only ones are fine
 extra=$(netstat -tuln 2>/dev/null | awk -v allowed=" $ALLOWED_PORTS " '
     $1 ~ /^(tcp|udp)/ && ($6=="LISTEN" || $1 ~ /^udp/) {
-        n=split($4, a, ":"); port=a[n]; addr=substr($4, 1, length($4)-length(port)-1)
-        if (addr=="0.0.0.0" || addr=="" || addr=="::" || addr=="*") if (index(allowed, " " port " ")==0) print $1 "/" port }')
+        local=$4; port=local; sub(/^.*:/, "", port); sub(/:[^:]*$/, "", local)
+        if (local=="0.0.0.0" || local=="" || local=="::" || local==":::" || local=="[::]" || local=="*") if (index(allowed, " " port " ")==0) print $1 "/" port }')
 [ -z "$extra" ] && ok "no unexpected listeners on all interfaces (allowed: $ALLOWED_PORTS)" || bad "unexpected listeners: $(echo $extra)"
 
 if [ -e /etc/lange/secureboot/enabled ]; then

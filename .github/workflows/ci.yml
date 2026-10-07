@@ -1,0 +1,26 @@
+name: LangeOS CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install build prerequisites
+        run: sudo apt-get update && sudo apt-get install -y build-essential bison flex python3 meson ninja-build pkg-config bc libelf-dev zlib1g-dev libssl-dev
+      - name: Require build namespaces
+        run: unshare --user --map-root-user --mount --pid --fork --net true
+      - name: Test Rust code and reproducible core packages
+        run: ./ci.sh

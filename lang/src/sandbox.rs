@@ -2,28 +2,30 @@
 //! `unshare --user --map-root-user --mount --pid --fork`, giving each step a
 //! private mount and pid namespace with the caller mapped to root inside an
 //! unprivileged user namespace. The host filesystem is remounted read-only
-//! except the build dir and /tmp, and steps run in an empty network namespace
+//! except the package build tree; private tmpfs mounts provide /tmp and /var/tmp.
+//! Steps run in an empty network namespace
 //! (sources are fetched before any step runs); a recipe may opt out of the
 //! network with `[build] network = true`.
 //!
-//! If user namespaces are unavailable (e.g. hosts with
-//! kernel.apparmor_restrict_unprivileged_userns=1, or kernels with
-//! unprivileged userns disabled), the sandbox degrades to running steps
-//! directly with a stderr warning. LANG_NO_SANDBOX=1 forces the fallback.
+//! Builds fail closed when namespaces are unavailable. For trusted, local
+//! development only, LANG_ALLOW_UNSANDBOXED=1 explicitly enables the fallback.
 //! Root is never required.
 
 use std::process::Command;
 use std::sync::OnceLock;
 
-const UNSHARE_ARGS: [&str; 5] = ["--user", "--map-root-user", "--mount", "--pid", "--fork"];
+const UNSHARE_ARGS: [&str; 6] = [
+    "--user",
+    "--map-root-user",
+    "--mount",
+    "--pid",
+    "--fork",
+    "--mount-proc",
+];
 
 fn available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     *AVAILABLE.get_or_init(|| {
-        if std::env::var_os("LANG_NO_SANDBOX").is_some() {
-            eprintln!("warning: LANG_NO_SANDBOX is set; build sandbox disabled");
-            return false;
-        }
         let ok = Command::new("unshare")
             .args(UNSHARE_ARGS)
             .arg("true")
@@ -32,53 +34,82 @@ fn available() -> bool {
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
-        if !ok {
-            eprintln!(
-                "warning: user namespaces unavailable on this host; \
-                 running build steps WITHOUT sandbox isolation"
-            );
-        }
         ok
     })
 }
 
-/// Runs inside the new mount namespace: every host mount becomes read-only except
-/// the build dir ($2), /tmp and /var/tmp, so a step can only write its own tree
-/// (the target rootfs $1 is read-only too, even when it lives under /tmp)
-/// (DESTDIR lives inside the build dir). /proc, /sys, /dev stay as they are.
+/// Runs inside a private mount namespace with a read-only target root, a
+/// writable build tree and private temporary filesystems.
 const JAIL: &str = r#"
 set -e
-root=$1; rw=$2; step=$3
+root=$1; rw=$2; work=$3; step=$4
 mount --make-rprivate /
-# order matters: a later bind of /tmp would hide binds made under it. /tmp first, then the
-# target rootfs (made read-only by the loop below), then the build dir on top (stays writable)
-# A plain bind fails (EINVAL) when the directory holds a mount made by someone else, for instance the FUSE mount of
-# an AppImage under /tmp: those submounts are locked in the new user namespace. --rbind carries them along instead.
-for d in /tmp /var/tmp "$root" "$rw"; do [ -d "$d" ] && { mount --bind "$d" "$d" 2>/dev/null || mount --rbind "$d" "$d"; }; done
+mount -t tmpfs -o nosuid,nodev,noexec,mode=755,size=32M tmpfs /run
+mkdir -p /run/lang-root /run/lang-build
+mount --bind "$root" /run/lang-root
+mount --bind "$rw" /run/lang-build
+mount -o remount,bind,ro /run/lang-root
+mount -o remount,bind,ro /proc 2>/dev/null || true
+mount -t tmpfs -o nosuid,nodev,noexec,mode=1777,size=512M tmpfs /tmp
+mount -t tmpfs -o nosuid,nodev,noexec,mode=1777,size=512M tmpfs /var/tmp
 while read -r _ _ _ _ mp _; do
-    case "$mp" in "$rw"|/tmp|/var/tmp|/proc*|/sys*|/dev*) continue;; esac
+    case "$mp" in /run/lang-build|/tmp|/var/tmp|/run|/proc*) continue;; esac
     mount -o remount,bind,ro "$mp" 2>/dev/null || true
 done < /proc/self/mountinfo
-cd "$PWD"  # re-resolve cwd in the new mount tree (inherited cwd still points at the old, now read-only mount)
+cd "/run/lang-build/$work"
+ulimit -c 0
+ulimit -Sn 4096 2>/dev/null || true
 exec sh -c "$step"
 "#;
 
 /// The command used to run a build step: wrapped in `unshare` when sandboxing
 /// is available (read-only host, writable `rw` build dir, no network unless the
 /// recipe sets `network = true`), a plain `sh -c` otherwise.
-pub fn command(step: &str, root: &std::path::Path, rw: &std::path::Path, network: bool) -> Command {
+pub fn command(
+    step: &str,
+    root: &std::path::Path,
+    rw: &std::path::Path,
+    cwd: &std::path::Path,
+    network: bool,
+) -> Command {
     if available() {
+        let work = cwd.strip_prefix(rw).unwrap_or(std::path::Path::new(""));
         let mut cmd = Command::new("unshare");
         cmd.args(UNSHARE_ARGS);
         if !network {
             cmd.arg("--net");
         }
-        cmd.args(["sh", "-c", JAIL, "sh"]).arg(root).arg(rw).arg(step);
+        cmd.current_dir("/")
+            .args(["sh", "-c", JAIL, "sh"])
+            .arg(root)
+            .arg(rw)
+            .arg(work)
+            .arg(step);
         cmd
     } else {
         let mut cmd = Command::new("sh");
-        cmd.arg("-c").arg(step);
+        cmd.arg("-c").arg(step).current_dir(cwd);
         cmd
+    }
+}
+
+pub fn isolation_enabled() -> bool {
+    available()
+}
+
+pub fn ensure_available() -> anyhow::Result<()> {
+    let allow_unsandboxed = std::env::var("LANG_ALLOW_UNSANDBOXED").as_deref() == Ok("1");
+    if available() || allow_unsandboxed {
+        static RESOURCE_WARNING: OnceLock<()> = OnceLock::new();
+        RESOURCE_WARNING.get_or_init(|| {
+            eprintln!("warning: this build host has no configured per-build cgroup quotas; JOBS is heuristic and tmpfs/ulimit caps still apply")
+        });
+        if !available() {
+            eprintln!("warning: LANG_ALLOW_UNSANDBOXED=1: executing trusted build steps without isolation");
+        }
+        Ok(())
+    } else {
+        anyhow::bail!("build sandbox unavailable; enable unprivileged user namespaces or set LANG_ALLOW_UNSANDBOXED=1 only for trusted local development")
     }
 }
 
@@ -87,8 +118,15 @@ mod tests {
     use super::*;
 
     fn run(step: &str, root: &std::path::Path, rw: &std::path::Path) -> (bool, String) {
-        let o = command(step, root, rw, false).output().unwrap();
-        (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned())
+        let o = command(step, root, rw, rw, false).output().unwrap();
+        (
+            o.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ),
+        )
     }
 
     #[test]
@@ -103,21 +141,37 @@ mod tests {
         std::fs::create_dir_all(&rw).unwrap();
         let home = std::env::var("HOME").unwrap();
         let probe = format!("{home}/.lang-jail-probe");
-        assert!(run(&format!("touch '{}/ok'", rw.display()), &root, &rw).0, "build dir must be writable");
-        assert!(!run(&format!("touch '{probe}'"), &root, &rw).0, "$HOME must be read-only");
+        assert!(
+            run("touch ./ok", &root, &rw).0,
+            "build dir must be writable"
+        );
+        assert!(
+            !run(&format!("touch '{probe}'"), &root, &rw).0,
+            "$HOME must be read-only"
+        );
         assert!(!std::path::Path::new(&probe).exists());
-        assert!(!run(&format!("touch '{}/escape'", root.display()), &root, &rw).0, "the target root must be read-only");
+        assert!(
+            !run("touch /run/lang-root/escape", &root, &rw).0,
+            "the target root must be read-only"
+        );
         let (_, net) = run("cat /proc/net/dev", &root, &rw);
-        let ifaces: Vec<&str> = net.lines().skip(2).map(|l| l.split(':').next().unwrap().trim()).collect();
-        assert_eq!(ifaces, vec!["lo"], "only loopback in the empty network namespace");
+        let ifaces: Vec<&str> = net
+            .lines()
+            .skip(2)
+            .map(|l| l.split(':').next().unwrap().trim())
+            .collect();
+        assert_eq!(
+            ifaces,
+            vec!["lo"],
+            "only loopback in the empty network namespace"
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 
-    /// A mount made by someone else under /tmp (an AppImage's FUSE mount) used to break the jail: a plain bind of
-    /// /tmp fails on locked submounts. The same situation is built here with a tmpfs mounted from an outer user
-    /// namespace.
+    /// Host temporary storage, including submounts made by another process,
+    /// must not be visible inside a build's private /tmp.
     #[test]
-    fn jail_survives_a_foreign_submount_under_tmp() {
+    fn jail_hides_host_tmp_and_foreign_submounts() {
         if !available() {
             eprintln!("user namespaces unavailable: skipping");
             return;
@@ -127,13 +181,36 @@ mod tests {
         let (root, rw, sub) = (base.join("root"), base.join("root/build"), base.join("sub"));
         std::fs::create_dir_all(&rw).unwrap();
         std::fs::create_dir_all(&sub).unwrap();
-        let inner = command("echo jailed > ./probe && cat ./probe", &root, &rw, false);
+        let inner = command(
+            "test ! -e /tmp/sub/marker && test \"$(stat -f -c %T /tmp)\" = tmpfs && test \"$(stat -f -c %T /var/tmp)\" = tmpfs && echo jailed > ./probe && cat ./probe",
+            &root,
+            &rw,
+            &rw,
+            false,
+        );
         let mut outer = Command::new("unshare");
-        outer.args(["--user", "--map-root-user", "--mount", "sh", "-c", "mount -t tmpfs tmpfs \"$1\" && shift && exec \"$@\"", "sh"]).arg(&sub);
-        outer.arg(inner.get_program()).args(inner.get_args()).current_dir(&rw);
+        outer
+            .args([
+                "--user",
+                "--map-root-user",
+                "--mount",
+                "sh",
+                "-c",
+                "mount -t tmpfs tmpfs \"$1\" && echo secret > \"$1/marker\" && shift && exec \"$@\"",
+                "sh",
+            ])
+            .arg(&sub);
+        outer
+            .arg(inner.get_program())
+            .args(inner.get_args())
+            .current_dir(&rw);
         let o = outer.output().unwrap();
         let _ = std::fs::remove_dir_all(&base);
-        assert!(o.status.success(), "jail failed next to a foreign submount: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(
+            o.status.success(),
+            "jail failed next to a foreign submount: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
         assert!(String::from_utf8_lossy(&o.stdout).contains("jailed"));
     }
 }

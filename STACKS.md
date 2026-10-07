@@ -32,12 +32,14 @@ doas lange-stack remove postgres      remove os pacotes exclusivos do stack (seu
 | Ciência de dados | `data-science` (NumPy, pandas, SciPy, scikit-learn, Matplotlib, statsmodels, Arrow, Jupyter) | nativo |
 | IA | `ai-ml` (ML clássico em CPU), `ai-llm` (llama.cpp compilado para a sua CPU), `ai-gpu` / `glibc` (PyTorch, TensorFlow, CUDA) | nativo / compilado / contêiner glibc |
 | Servidor de arquivos | `samba` (SMB3 obrigatório, sem convidado, assinatura exigida), `nfs` (só NFSv4, nada exportado até você listar) | nativo; porta fechada até `lange-firewall allow` para a sua LAN |
-| Segurança | `secureboot` (Secure Boot com as suas chaves: assina o GRUB e os kernels; o kernel entra em *lockdown*) | nativo, só UEFI |
+| Segurança | `secureboot` (Secure Boot com as suas chaves: UKI assinado pelo firmware; o kernel entra em *lockdown*) | nativo, só UEFI |
 | Linguagem Kof | `kof` (compilador oficial no contêiner glibc; programas `--profile freestanding` rodam direto no LangeOS, estáticos e sem libc) | contêiner glibc para compilar; binário nativo para rodar |
 | Programas gráficos | `apps` (arquivos, editor, imagens, PDF, vídeo, mixer), `browser` (Firefox), `flatpak` (Flathub) | só nas edições com interface; aparecem no menu com ícone |
 | Blockchain | `blockchain-dev` (Node, Go, Rust), `bitcoin-node` (poda sozinho se o disco for pequeno), `ethereum-dev` (geth), `ipfs` (kubo) | nativo |
 
 ## Limites honestos
+
+Steam recebe somente `/usr/lib/udev/rules.d`, `/etc/udev/rules.d` e `/run/udev` em modo somente leitura para controles; o sandbox não recebe a árvore completa do sistema host.
 
 - **PyTorch, TensorFlow, ONNX Runtime, Ollama e conda não têm build para musl.** Rodam no contêiner glibc
   rootless (`lange-glibc`, Ubuntu 24.04 verificado por SHA-256, via bubblewrap) ou em contêineres Podman.
@@ -60,7 +62,7 @@ doas lange-stack remove postgres      remove os pacotes exclusivos do stack (seu
 - Podman rootless usa user namespaces (`USER_NS` está ligado no kernel por isso, e pelo sandbox de build).
   É uma superfície de ataque a mais no kernel: aceitável em máquina de desenvolvimento/servidor de cargas,
   mas reavalie em hosts expostos que não rodam contêineres (`sysctl user.max_user_namespaces=0` os desliga;
-  o sandbox do `lang` e o Podman deixam de funcionar).
+  builds do `lang` falham fechados (ou exigem o escape hatch de desenvolvimento `LANG_ALLOW_UNSANDBOXED=1`) e o Podman deixa de funcionar).
 - Contêineres exigem nome completo de imagem (`docker.io/library/alpine`); nomes curtos são recusados.
 - BPF não privilegiado continua desligado; `BPF_SYSCALL` está no kernel só para o controle de dispositivos do
   cgroup v2 (runc/crun).

@@ -3,8 +3,8 @@ mod binpkg;
 mod builder;
 mod clean;
 mod config;
-mod doctor;
 mod db;
+mod doctor;
 mod features;
 mod fetch;
 mod image;
@@ -197,9 +197,24 @@ fn main() -> Result<()> {
                 cmd_sync(&repo)
             }
         }
-        Commands::Upgrade { names, only, except, security, all, check } => {
-            update::upgrade(root, &update::Selection { names, only, except, security, all, check })
-        }
+        Commands::Upgrade {
+            names,
+            only,
+            except,
+            security,
+            all,
+            check,
+        } => update::upgrade(
+            root,
+            &update::Selection {
+                names,
+                only,
+                except,
+                security,
+                all,
+                check,
+            },
+        ),
         Commands::Get { names } => update::get(root, &names),
         Commands::Rollback { name } => update::rollback(root, &name),
         Commands::Hold { name, release } => update::hold(root, &name, !release),
@@ -208,13 +223,38 @@ fn main() -> Result<()> {
             println!("{}", f.display());
             Ok(())
         }
-        Commands::RepoIndex { dir, serial, expires_days, security } => {
-            print!("{}", update::build_repo_index(&dir, serial, expires_days, &security)?);
+        Commands::RepoIndex {
+            dir,
+            serial,
+            expires_days,
+            security,
+        } => {
+            print!(
+                "{}",
+                update::build_repo_index(&dir, serial, expires_days, &security)?
+            );
             Ok(())
         }
-        Commands::Image { action: ImageCmd::Build { target, out, images, user, password_hash, ssh_key, hostname, lang_bin } } => {
+        Commands::Image {
+            action:
+                ImageCmd::Build {
+                    target,
+                    out,
+                    images,
+                    user,
+                    password_hash,
+                    ssh_key,
+                    hostname,
+                    lang_bin,
+                },
+        } => {
             let images = images.unwrap_or_else(|| repo.join("../images"));
-            let prov = image::Provision { user: user.as_deref(), password_hash: password_hash.as_deref(), ssh_key: ssh_key.as_deref(), hostname: hostname.as_deref() };
+            let prov = image::Provision {
+                user: user.as_deref(),
+                password_hash: password_hash.as_deref(),
+                ssh_key: ssh_key.as_deref(),
+                hostname: hostname.as_deref(),
+            };
             image::build(root, &images, &target, out, &prov, lang_bin.as_deref())
         }
         Commands::Doctor => {
@@ -260,13 +300,29 @@ fn cmd_install(
         let pkg = &node.recipe.package;
         let is_target = pkg.name == name;
         if db::get(root, &pkg.name)?.is_some() {
-            println!("[{}/{}] {}-{} already installed, skipping", i + 1, total, pkg.name, pkg.version);
+            println!(
+                "[{}/{}] {}-{} already installed, skipping",
+                i + 1,
+                total,
+                pkg.name,
+                pkg.version
+            );
             continue;
         }
         if apkdb::load(root)?.names.contains(&pkg.name) {
-            bail!("{} is managed by apk; run `apk del {}` before `lang install`", pkg.name, pkg.name);
+            bail!(
+                "{} is managed by apk; run `apk del {}` before `lang install`",
+                pkg.name,
+                pkg.name
+            );
         }
-        println!("[{}/{}] installing {}-{}", i + 1, total, pkg.name, pkg.version);
+        println!(
+            "[{}/{}] installing {}-{}",
+            i + 1,
+            total,
+            pkg.name,
+            pkg.version
+        );
 
         let (en, dis) = if is_target {
             (target_enable.clone(), target_disable.clone())
@@ -277,32 +333,7 @@ fn cmd_install(
 
         let recipe_dir = node.path.parent().unwrap();
         let staging = builder::build(root, &node.recipe, recipe_dir, &resolved.flags, &build_env)?;
-        let files = install_staging(root, &staging)?;
-
-        let mut owners: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-        for meta in db::list(root)? {
-            if meta.name == pkg.name {
-                continue;
-            }
-            if let Some(installed) = db::get(root, &meta.name)? {
-                for f in installed.files {
-                    if !matches!(f.kind, db::FileKind::Dir) {
-                        owners.insert(f.path, meta.name.clone());
-                    }
-                }
-            }
-        }
-        for f in &files {
-            if matches!(f.kind, db::FileKind::Dir) {
-                continue;
-            }
-            if let Some(owner) = owners.get(&f.path) {
-                println!(
-                    "  warning: {} also owned by {}, overwriting",
-                    f.path, owner
-                );
-            }
-        }
+        let files = install_staging(root, &staging, None)?;
 
         let meta = db::Meta {
             name: pkg.name.clone(),
@@ -332,32 +363,205 @@ fn cmd_install(
 /// Three passes — dirs, then files, then symlinks — because the root may
 /// contain symlinks to directories (merged-usr `lib -> usr/lib`): a staging
 /// dir must merge through it, and symlink parents must exist first.
-pub(crate) fn install_staging(root: &Path, staging: &Path) -> Result<Vec<db::FileEntry>> {
+pub(crate) fn install_staging(
+    root: &Path,
+    staging: &Path,
+    replacing: Option<&str>,
+) -> Result<Vec<db::FileEntry>> {
     let mut items = Vec::new();
     collect_staging(staging, staging, &mut items)?;
 
-    // Refuse before touching the rootfs if apk already owns any of these files.
+    // Ownership conflicts are refused before the first write. Shared directory
+    // paths are expected (merged usr); regular files and links have one owner.
     let apk = apkdb::load(root)?;
+    for (rel, _) in &items {
+        ensure_parent_within_root(root, rel)?;
+    }
+    let mut lang_owners = std::collections::HashMap::<String, String>::new();
+    let mut replacing_files = std::collections::HashSet::<String>::new();
+    for meta in db::list(root)? {
+        if let Some(installed) = db::get(root, &meta.name)? {
+            for f in installed.files {
+                if !matches!(f.kind, db::FileKind::Dir) {
+                    if replacing == Some(meta.name.as_str()) {
+                        replacing_files.insert(f.path);
+                    } else {
+                        lang_owners.insert(f.path, meta.name.clone());
+                    }
+                }
+            }
+        }
+    }
     for (rel, item) in &items {
         if matches!(item, StageItem::File | StageItem::Symlink(_)) {
-            if let Some(owner) = apk.files.get(&format!("/{}", rel.to_string_lossy())) {
-                bail!("/{} is owned by apk package {}; `apk del {}` first", rel.to_string_lossy(), owner, owner);
+            let abs = format!("/{}", rel.to_string_lossy());
+            if let Some(owner) = apk.files.get(&abs) {
+                bail!(
+                    "/{} is owned by apk package {}; `apk del {}` first",
+                    rel.to_string_lossy(),
+                    owner,
+                    owner
+                );
+            }
+            if let Some(owner) = lang_owners.get(&abs) {
+                bail!(
+                    "{abs} is owned by lang package {owner}; remove or update that package first"
+                );
+            }
+            let dest = root.join(rel);
+            if std::fs::symlink_metadata(&dest).is_ok() && !replacing_files.contains(&abs) {
+                bail!("refusing to overwrite unowned existing path {abs}");
             }
         }
     }
 
+    // Back up every destination in a private directory. If any copy, rename or
+    // manifest operation fails, restore the previous tree before returning.
+    let backup_dir = binpkg::private_tmp_dir("lang-install-txn")?;
+    let mut snapshots: Vec<(PathBuf, Snapshot)> = Vec::new();
+    for (i, (rel, _)) in items.iter().enumerate() {
+        let dest = root.join(rel);
+        match std::fs::symlink_metadata(&dest) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                snapshots.push((dest, Snapshot::Absent))
+            }
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&backup_dir);
+                return Err(e.into());
+            }
+            Ok(m) if m.file_type().is_symlink() => match std::fs::read_link(&dest) {
+                Ok(target) => snapshots.push((dest, Snapshot::Symlink(target))),
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&backup_dir);
+                    return Err(e.into());
+                }
+            },
+            Ok(m) if m.is_dir() => snapshots.push((dest, Snapshot::Directory)),
+            Ok(m) if m.is_file() => {
+                let save = backup_dir.join(i.to_string());
+                if let Err(e) = std::fs::copy(&dest, &save) {
+                    let _ = std::fs::remove_dir_all(&backup_dir);
+                    return Err(e.into());
+                }
+                snapshots.push((dest, Snapshot::File(save)));
+            }
+            Ok(_) => {
+                let _ = std::fs::remove_dir_all(&backup_dir);
+                bail!("refusing to replace special file {}", dest.display());
+            }
+        }
+    }
+    let result = install_staging_inner(root, staging, &items);
+    if result.is_err() {
+        for (dest, prior) in snapshots.iter().rev() {
+            match prior {
+                Snapshot::Absent => {
+                    let _ = std::fs::remove_file(dest);
+                    let _ = std::fs::remove_dir(dest);
+                }
+                Snapshot::Directory => {}
+                Snapshot::Symlink(target) => {
+                    let _ = std::fs::remove_file(dest);
+                    let _ = std::os::unix::fs::symlink(target, dest);
+                }
+                Snapshot::File(saved) => {
+                    let tmp = dest.with_file_name(format!(".lang-restore-{}", std::process::id()));
+                    let _ = std::fs::remove_file(&tmp);
+                    let restored = (|| -> Result<()> {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        let mut out = std::fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .mode(0o600)
+                            .open(&tmp)?;
+                        std::io::copy(&mut std::fs::File::open(saved)?, &mut out)?;
+                        std::fs::set_permissions(&tmp, std::fs::metadata(saved)?.permissions())?;
+                        std::fs::rename(&tmp, dest)?;
+                        Ok(())
+                    })();
+                    if let Err(e) = restored {
+                        eprintln!("lang: rollback could not restore {}: {e}", dest.display());
+                    }
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&backup_dir);
+    result
+}
+
+/// Reject a destination whose existing parent chain resolves outside the root.
+/// This permits merged-/usr aliases such as `bin -> usr/bin` while preventing a
+/// planted symlink from redirecting package writes into the host filesystem.
+pub(crate) fn ensure_parent_within_root(root: &Path, relative: &Path) -> Result<()> {
+    if relative
+        .components()
+        .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        bail!("unsafe package path: {}", relative.display());
+    }
+    let canonical_root = std::fs::canonicalize(root)
+        .with_context(|| format!("canonicalize install root {}", root.display()))?;
+    let parent = relative.parent().unwrap_or_else(|| Path::new(""));
+    let mut current = canonical_root.clone();
+    for component in parent.components() {
+        let std::path::Component::Normal(part) = component else {
+            bail!("unsafe package path: {}", relative.display());
+        };
+        let next = current.join(part);
+        match std::fs::symlink_metadata(&next) {
+            Ok(_) => {
+                let resolved = std::fs::canonicalize(&next)
+                    .with_context(|| format!("resolve package destination {}", next.display()))?;
+                if !resolved.starts_with(&canonical_root) {
+                    bail!(
+                        "package destination escapes install root through {}",
+                        next.display()
+                    );
+                }
+                if !resolved.is_dir() {
+                    bail!(
+                        "package destination parent is not a directory: {}",
+                        next.display()
+                    );
+                }
+                current = resolved;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => current = next,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+enum Snapshot {
+    Absent,
+    Directory,
+    File(PathBuf),
+    Symlink(PathBuf),
+}
+
+fn install_staging_inner(
+    root: &Path,
+    staging: &Path,
+    items: &[(PathBuf, StageItem)],
+) -> Result<Vec<db::FileEntry>> {
     let mut files = Vec::new();
     // Pass 1: directories (with permissions, e.g. /tmp 1777). Skip if the
     // destination already exists (including as a symlink into the rootfs).
-    for (rel, item) in &items {
+    for (rel, item) in items {
         if let StageItem::Dir(perms) = item {
             let dest = root.join(rel);
-            if dest.symlink_metadata().is_err() {
+            let created = dest.symlink_metadata().is_err();
+            if created {
                 std::fs::create_dir_all(&dest)
                     .with_context(|| format!("create_dir_all {}", dest.display()))?;
-            }
-            if dest.is_dir() {
                 std::fs::set_permissions(&dest, perms.clone())?;
+            } else if !dest.is_dir() {
+                bail!(
+                    "directory path collides with a non-directory: {}",
+                    dest.display()
+                );
             }
             files.push(db::FileEntry {
                 path: format!("/{}", rel.to_string_lossy()),
@@ -366,7 +570,7 @@ pub(crate) fn install_staging(root: &Path, staging: &Path) -> Result<Vec<db::Fil
         }
     }
     // Pass 2: regular files.
-    for (rel, item) in &items {
+    for (rel, item) in items {
         if matches!(item, StageItem::File) {
             let src = staging.join(rel);
             let dest = root.join(rel);
@@ -387,19 +591,26 @@ pub(crate) fn install_staging(root: &Path, staging: &Path) -> Result<Vec<db::Fil
             // Write beside the target and rename over it: atomic, and a running executable (lang
             // itself, busybox, init) is replaced instead of failing with "text file busy". The temp
             // file is created exclusively (O_EXCL: it never follows a symlink someone planted there).
-            let tmp = dest.with_file_name(format!(".{}.{}.lang-tmp", dest.file_name().unwrap().to_string_lossy(), std::process::id()));
+            let tmp = dest.with_file_name(format!(
+                ".{}.{}.lang-tmp",
+                dest.file_name().unwrap().to_string_lossy(),
+                std::process::id()
+            ));
             let _ = std::fs::remove_file(&tmp);
             {
                 use std::os::unix::fs::OpenOptionsExt;
-                let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)
+                let mut out = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&tmp)
                     .with_context(|| format!("create {}", tmp.display()))?;
                 std::io::copy(&mut std::fs::File::open(&src)?, &mut out)
                     .with_context(|| format!("copy {} -> {}", src.display(), tmp.display()))?;
             }
             // the write cleared setuid/setgid and 0600 is not the final mode: reapply the source mode
             std::fs::set_permissions(&tmp, std::fs::metadata(&src)?.permissions())?;
-            std::fs::rename(&tmp, &dest)
-                .with_context(|| format!("install {}", dest.display()))?;
+            std::fs::rename(&tmp, &dest).with_context(|| format!("install {}", dest.display()))?;
             files.push(db::FileEntry {
                 path: format!("/{}", rel.to_string_lossy()),
                 kind: db::FileKind::File {
@@ -409,7 +620,7 @@ pub(crate) fn install_staging(root: &Path, staging: &Path) -> Result<Vec<db::Fil
         }
     }
     // Pass 3: symlinks.
-    for (rel, item) in &items {
+    for (rel, item) in items {
         if let StageItem::Symlink(target) = item {
             let dest = root.join(rel);
             if let Some(parent) = dest.parent() {
@@ -436,7 +647,11 @@ enum StageItem {
     Symlink(PathBuf),
 }
 
-fn collect_staging(dir: &Path, staging: &Path, items: &mut Vec<(PathBuf, StageItem)>) -> Result<()> {
+fn collect_staging(
+    dir: &Path,
+    staging: &Path,
+    items: &mut Vec<(PathBuf, StageItem)>,
+) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         let meta = std::fs::symlink_metadata(&path)?;
@@ -485,6 +700,7 @@ pub(crate) fn cmd_remove(root: &Path, name: &str, force: bool) -> Result<()> {
                 continue;
             }
             _ => {
+                ensure_parent_within_root(root, Path::new(file.path.trim_start_matches('/')))?;
                 if path.symlink_metadata().is_ok() {
                     std::fs::remove_file(&path)?;
                 }
@@ -493,7 +709,9 @@ pub(crate) fn cmd_remove(root: &Path, name: &str, force: bool) -> Result<()> {
     }
     dirs.sort_by_key(|p| std::cmp::Reverse(p.matches('/').count()));
     for d in dirs {
-        let _ = std::fs::remove_dir(root.join(d.trim_start_matches('/')));
+        let rel = Path::new(d.trim_start_matches('/'));
+        ensure_parent_within_root(root, rel)?;
+        let _ = std::fs::remove_dir(root.join(rel));
     }
     db::remove_entry(root, name)?;
     apkdb::unregister(root, name)?;
@@ -626,7 +844,9 @@ fn cmd_verify(root: &Path, name: Option<&str>) -> Result<()> {
     for n in &names {
         let pkg = db::get(root, n)?.unwrap();
         for file in &pkg.files {
-            let path = root.join(file.path.trim_start_matches('/'));
+            let relative = Path::new(file.path.trim_start_matches('/'));
+            ensure_parent_within_root(root, relative)?;
+            let path = root.join(relative);
             match &file.kind {
                 db::FileKind::Dir => {
                     if !path.is_dir() {
@@ -688,12 +908,58 @@ mod install_tests {
         // an attacker pre-creates the predictable temp names (pid-suffixed or not) as symlinks to a victim file
         let victim = base.join("victim");
         std::fs::write(&victim, "precious").unwrap();
-        for n in [".tool.lang-tmp".to_string(), format!(".tool.{}.lang-tmp", std::process::id())] {
+        for n in [
+            ".tool.lang-tmp".to_string(),
+            format!(".tool.{}.lang-tmp", std::process::id()),
+        ] {
             std::os::unix::fs::symlink(&victim, root.join("usr/bin").join(n)).unwrap();
         }
-        let files = install_staging(&root, &stage).unwrap();
+        let files = install_staging(&root, &stage, None).unwrap();
         assert!(files.iter().any(|f| f.path == "/usr/bin/tool"));
-        assert_eq!(std::fs::read_to_string(root.join("usr/bin/tool")).unwrap(), "new");
-        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious", "the planted symlink must not be followed");
+        assert_eq!(
+            std::fs::read_to_string(root.join("usr/bin/tool")).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&victim).unwrap(),
+            "precious",
+            "the planted symlink must not be followed"
+        );
+    }
+
+    #[test]
+    fn install_refuses_to_replace_an_unowned_file() {
+        let base = std::env::temp_dir().join(format!("lang-collision-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, stage) = (base.join("root"), base.join("stage"));
+        std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+        std::fs::create_dir_all(stage.join("usr/bin")).unwrap();
+        std::fs::write(root.join("usr/bin/tool"), "user data").unwrap();
+        std::fs::write(stage.join("usr/bin/tool"), "package data").unwrap();
+        let err = install_staging(&root, &stage, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unowned existing path"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("usr/bin/tool")).unwrap(),
+            "user data"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn install_refuses_a_parent_symlink_that_escapes_the_root() {
+        let base = std::env::temp_dir().join(format!("lang-parent-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, stage, outside) = (base.join("root"), base.join("stage"), base.join("outside"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&stage.join("escape")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(stage.join("escape/probe"), "must not escape").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();
+
+        assert!(install_staging(&root, &stage, None).is_err());
+        assert!(!outside.join("probe").exists());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

@@ -5,12 +5,21 @@
 #   KEEP=1       mantém os roots em /tmp/lang-ci-* para inspecionar diferenças
 set -e
 cd "$(dirname "$0")"
+# This script builds the checked-out local recipes as a developer/CI fixture.
+# Release images use the trusted key installed in /etc/lang/repo.pub.
+export LANG_ALLOW_UNSIGNED_REPO=1
 case "${PKGS:-}" in
     full) PKGS="linux-headers musl m4 make zlib bsd-compat-headers ca-certificates libcap busybox doas binutils gcc" ;;
     '') PKGS="linux-headers musl m4 make zlib bsd-compat-headers ca-certificates libcap busybox doas hello world-greeter xz-greeter" ;;
 esac
 W=$(mktemp -d /tmp/lang-ci-XXXXXX); [ -n "$KEEP" ] || trap 'rm -rf "$W"' EXIT
 (cd lang && cargo test -q && cargo build -q)
+find lang-repo -type f -name '*.sh' -exec sh -n {} +
+for f in lang-repo/core/base-system/src/usr/sbin/lange-* lang-repo/core/base-system/src/usr/libexec/lange-* lang-repo/core/base-system/src/etc/init.d/lange-*; do
+    [ -f "$f" ] && sh -n "$f"
+done
+sh -n contrib/vmtest/test-secureboot-recovery.sh
+contrib/vmtest/test-secureboot-recovery.sh
 L=$PWD/lang/target/debug/lang
 for r in a b; do
     for p in $PKGS; do "$L" --root "$W/$r" --repo lang-repo/core install "$p" >/dev/null; done

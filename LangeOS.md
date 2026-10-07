@@ -30,7 +30,7 @@ O LangeOS é uma distribuição Linux construída do zero sobre três pilares de
 - **Minimalismo:** imagem base instalável em poucas centenas de megabytes.
 - **Escalabilidade de hardware:** o mesmo sistema roda bem de hardware fraco (PCs antigos, SBCs como Raspberry Pi, VMs de 256 MB) até workstations e servidores de alto desempenho — ver §5.5.
 - **Reprodutibilidade:** builds determinísticos a partir de receitas declarativas versionadas em Git.
-- **Segurança por padrão:** verificação criptográfica obrigatória, sandbox de build, binários PIE com hardening e assinatura do repositório de receitas.
+- **Segurança por padrão:** verificação criptográfica obrigatória, sandbox de build fail-closed, binários PIE com hardening e assinatura do repositório de receitas.
 - **Customização total:** o usuário controla flags de compilação, otimizações e features de cada pacote — como no Gentoo.
 - **Transparência:** todo o sistema é descrito por receitas TOML legíveis; nada é binário opaco.
 
@@ -198,7 +198,7 @@ pub fn download_and_verify(url: &str, expected_sha256: &str, output_path: &str) 
 
 | Comando | Descrição |
 |---|---|
-| `lang install <pkg>` | Resolve dependências e features, baixa, verifica, compila em sandbox e instala. |
+| `lang install <pkg>` | Exige índice de receitas assinado, resolve dependências e features, baixa em fluxo, verifica, compila em sandbox e instala após checar conflitos. |
 | `lang remove <pkg>` | Remove o pacote e arquivos rastreados (com verificação de dependências reversas). |
 | `lang remove --deps` | Remove também dependências órfãs (análogo ao `emerge --depclean`). |
 | `lang search <termo>` | Busca pacotes no índice de receitas. |

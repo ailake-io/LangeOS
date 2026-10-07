@@ -19,6 +19,8 @@
 # Not covered: someone who can write the EFI variables or clear the Secure Boot keys at the firmware menu (set a
 # firmware password), and the root filesystem (encrypt it: lange-install --encrypt, optionally lange-secureboot tpm-seal).
 D=/etc/lange/secureboot; ESPD=/boot/efi/EFI/LangeOS; STUB=/usr/lib/systemd/boot/efi/linuxx64.efi.stub
+TPMD=/etc/lange/tpm; CRYPT=/etc/lange/crypt
+BOOT=/boot; ESP_MOUNT=/boot/efi
 GUID=$(cat "$D/guid" 2>/dev/null)
 die() { echo "lange-secureboot: $*" >&2; esp_ro 2>/dev/null; exit 1; }
 [ "$(id -u)" = 0 ] || die "run as root (doas lange-secureboot ...)"
@@ -52,8 +54,8 @@ sign() {
     publish
 }
 # the EFI partition is mounted read-only in normal use: open it only while we write
-esp_rw() { ESP_WAS_RO=; if awk '$2=="/boot/efi" {print $4}' /proc/mounts | grep -q '^ro\b\|,ro\b'; then ESP_WAS_RO=1; mount -o remount,rw /boot/efi || die "cannot remount /boot/efi read-write"; fi; }
-esp_ro() { [ -n "$ESP_WAS_RO" ] && mount -o remount,ro /boot/efi 2>/dev/null; return 0; }
+esp_rw() { ESP_WAS_RO=; if awk -v esp="$ESP_MOUNT" '$2==esp {print $4}' /proc/mounts | grep -q '^ro\b\|,ro\b'; then ESP_WAS_RO=1; mount -o remount,rw "$ESP_MOUNT" || die "cannot remount $ESP_MOUNT read-write"; fi; }
+esp_ro() { [ -n "$ESP_WAS_RO" ] && mount -o remount,ro "$ESP_MOUNT" 2>/dev/null; return 0; }
 # one signed UKI per kernel: kernel + initramfs + command line, built with the systemd EFI stub
 build_uki() {
     v=$1; out=$2; cmd=$3; t=$(mktemp -d "${TMPDIR:-/tmp}/uki.XXXXXX") || die "mktemp failed"
@@ -71,8 +73,8 @@ build_uki() {
     for sec in osrel cmdline; do
         set -- "$@" --add-section ".$sec=$t/$sec" --change-section-vma ".$sec=$(printf '0x%x' "$pos")"; pos=$(al $((pos + $(stat -c %s "$t/$sec"))))
     done
-    set -- "$@" --add-section ".linux=/boot/vmlinuz-$v" --change-section-vma ".linux=$(printf '0x%x' "$pos")"; pos=$(al $((pos + $(stat -c %s "/boot/vmlinuz-$v"))))
-    [ -e "/boot/initramfs-$v.img" ] && set -- "$@" --add-section ".initrd=/boot/initramfs-$v.img" --change-section-vma ".initrd=$(printf '0x%x' "$pos")"
+    set -- "$@" --add-section ".linux=$BOOT/vmlinuz-$v" --change-section-vma ".linux=$(printf '0x%x' "$pos")"; pos=$(al $((pos + $(stat -c %s "$BOOT/vmlinuz-$v"))))
+    [ -e "$BOOT/initramfs-$v.img" ] && set -- "$@" --add-section ".initrd=$BOOT/initramfs-$v.img" --change-section-vma ".initrd=$(printf '0x%x' "$pos")"
     objcopy "$@" "$STUB" "$t/uki.efi" || { rm -rf "$t"; die "objcopy failed for $v"; }
     sbsign --key "$D/db.key" --cert "$D/db.crt" --output "$out.new" "$t/uki.efi" >/dev/null 2>&1 || { rm -rf "$t" "$out.new"; die "could not sign the image for $v"; }
     mv "$out.new" "$out"; rm -rf "$t"
@@ -100,9 +102,9 @@ clean_cmdline() {
 # build the two newest UKIs and point the firmware at them
 publish() {
     need efibootmgr
-    mountpoint -q /boot/efi || die "/boot/efi is not mounted"
+    mountpoint -q "$ESP_MOUNT" || die "$ESP_MOUNT is not mounted"
     state >/dev/null || die "boot in UEFI mode first"
-    set -- $(ls /boot/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V -r | head -n 2)
+    set -- $(ls "$BOOT"/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V -r | head -n 2)
     [ $# -gt 0 ] || die "no kernels in /boot"
     esp_rw
     mkdir -p "$ESPD"
@@ -115,17 +117,33 @@ publish() {
         [ -n "$LANGE_CMDLINE_OK" ] || die "refusing to sign a command line that was not set by the installer (re-run with LANGE_CMDLINE_OK=1 after checking it, or write it to /etc/lange/cmdline)"
     fi
     [ -r /etc/lange/cmdline.extra ] && base="$base $(tr '\n' ' ' < /etc/lange/cmdline.extra | sed 's/ *$//')"
-    src=$(awk '$2=="/boot/efi" {print $1}' /proc/mounts | head -n1); sb=$(basename "$src")
+    src=$(awk -v esp="$ESP_MOUNT" '$2==esp {print $1}' /proc/mounts | head -n1); sb=$(basename "$src")
     part=$(cat "/sys/class/block/$sb/partition"); disk=/dev/$(basename "$(readlink -f "/sys/class/block/$sb/..")")
-    for e in $(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} LangeOS.*/\1/p'); do efibootmgr -B -b "$e" >/dev/null; done
+    # Keep every working boot entry until all replacement UKIs exist, are signed,
+    # durable on the ESP, and have firmware entries of their own.
+    old_entries=$(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} LangeOS.*/\1/p')
+    generation="$(date +%s)-$$"
     list=""; for v in "$@"; do list="$v $list"; done   # oldest first: each new entry goes to the front of the boot order
-    rm -f "$ESPD"/vmlinuz-*.efi "$ESPD"/initramfs-*.img   # leftovers from the previous layout
     keep=""; for v in $list; do
-        build_uki "$v" "$ESPD/langeos-$v.efi" "$base"; keep="$keep langeos-$v.efi"
-        efibootmgr -c -d "$disk" -p "$part" -L "LangeOS $v" -l "\\EFI\\LangeOS\\langeos-$v.efi" >/dev/null || die "could not create the boot entry for $v"
+        image="langeos-$v-$generation.efi"
+        build_uki "$v" "$ESPD/$image" "$base"
+        sbverify --cert "$D/db.crt" "$ESPD/$image" >/dev/null 2>&1 || die "new UKI failed signature verification: $image"
+        keep="$keep $image"
+    done
+    sync   # make every referenced image durable before writing firmware variables
+    for v in $list; do
+        image="langeos-$v-$generation.efi"
+        efibootmgr -c -d "$disk" -p "$part" -L "LangeOS $v" -l "\\EFI\\LangeOS\\$image" >/dev/null || die "could not create the boot entry for $v; existing entries were kept"
         echo "boot image: LangeOS $v (kernel + initramfs + command line, signed)"
     done
-    for f in "$ESPD"/langeos-*.efi; do [ -e "$f" ] || continue; case " $keep " in *" $(basename "$f") "*) ;; *) rm -f "$f" ;; esac; done
+    # New entries all point to verified, durable images. A failure while pruning
+    # old firmware variables can now only leave extra recovery choices.
+    old_failed=
+    for e in $old_entries; do efibootmgr -B -b "$e" >/dev/null 2>&1 || { old_failed=1; echo "warning: could not remove old LangeOS boot entry $e; keeping its image" >&2; }; done
+    if [ -z "$old_failed" ]; then
+        for f in "$ESPD"/langeos-*.efi; do [ -e "$f" ] || continue; case " $keep " in *" $(basename "$f") "*) ;; *) rm -f "$f" ;; esac; done
+        rm -f "$ESPD"/vmlinuz-*.efi "$ESPD"/initramfs-*.img   # leftovers from the previous layout
+    fi
     sync   # the images must be on disk before the next boot (the firmware refuses unsigned files)
     esp_ro
 }
@@ -146,37 +164,43 @@ enroll() {
 tpm_seal() {
     need tpm2_createprimary tpm2_createpolicy tpm2_create tpm2_pcrread tpm2_load tpm2_unseal cryptsetup
     [ -e /dev/tpmrm0 ] || die "no TPM 2.0 found (/dev/tpmrm0)"
-    [ -r /etc/lange/crypt ] || die "the root is not encrypted (lange-install --encrypt)"
+    [ -r "$CRYPT" ] || die "the root is not encrypted (lange-install --encrypt)"
     state >/dev/null || die "boot in UEFI mode first"
     [ "$(efivar SecureBoot)" = 1 ] || die "Secure Boot must be ON first (the key is bound to its state): enable it, reboot, run tpm-seal"
-    DEV=$(findfs "$(cat /etc/lange/crypt)") || die "cannot find the encrypted partition"
-    t=$(mktemp -d "${TMPDIR:-/tmp}/tpm.XXXXXX") || exit 1; trap 'rm -rf "$t"' EXIT
+    DEV=$(findfs "$(cat "$CRYPT")") || die "cannot find the encrypted partition"
+    t=$(mktemp -d "${TMPDIR:-/tmp}/tpm.XXXXXX") || exit 1
+    TPM_KEY_ADDED=; TPM_COMMITTED=
+    trap '[ -n "$TPM_KEY_ADDED" ] && [ -z "$TPM_COMMITTED" ] && cryptsetup luksRemoveKey "$DEV" "$t/key" >/dev/null 2>&1; rm -rf "$t"' EXIT
     K=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'); printf '%s' "$K" > "$t/key"; chmod 600 "$t/key"
     echo "Enter the CURRENT disk passphrase to add the TPM key (it stays valid as a fallback):"
     # the key is 256 random bits: a memory-hard KDF adds nothing and would not even fit in the initramfs
+    TPM_KEY_ADDED=1
     cryptsetup luksAddKey --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --hash sha256 "$DEV" "$t/key" || die "could not add the key slot"
     export TPM2TOOLS_TCTI=device:/dev/tpmrm0
     tpm2_createprimary -Q -C o -c "$t/prim.ctx" || die "TPM: createprimary failed"
     tpm2_pcrread -Q sha256:7 -o "$t/pcr7.bin" && tpm2_createpolicy -Q --policy-pcr -l sha256:7 -f "$t/pcr7.bin" -L "$t/pol.dat" || die "TPM: policy failed"
     tpm2_create -Q -C "$t/prim.ctx" -L "$t/pol.dat" -i "$t/key" -u "$t/seal.pub" -r "$t/seal.priv" || die "TPM: seal failed"
     tpm2_load -Q -C "$t/prim.ctx" -u "$t/seal.pub" -r "$t/seal.priv" -c "$t/seal.ctx" && tpm2_unseal -c "$t/seal.ctx" -p pcr:sha256:7 > "$t/check" 2>/dev/null && cmp -s "$t/check" "$t/key" || die "TPM: the sealed key does not unseal here: nothing was changed on the TPM side"
-    install -d -m 700 /etc/lange/tpm; install -m 600 "$t/seal.pub" "$t/seal.priv" /etc/lange/tpm/
+    install -d -m 700 "$TPMD"; install -m 600 "$t/seal.pub" "$t/seal.priv" "$TPMD/"
+    TPM_COMMITTED=1
     rm -rf "$t"; K=""   # the plain key must not outlive this point
-    for v in $(ls /boot/vmlinuz-* | sed 's|.*/vmlinuz-||'); do lange-mkinitramfs "$v" || die "initramfs rebuild failed"; done
+    trap - EXIT
+    for v in $(ls "$BOOT"/vmlinuz-* | sed 's|.*/vmlinuz-||'); do lange-mkinitramfs "$v" || die "initramfs rebuild failed"; done
     publish
     echo "TPM seal done. The next boot unlocks the disk by itself; if the Secure Boot state ever changes, the passphrase is asked."
 }
 tpm_forget() {
     need cryptsetup tpm2_createprimary tpm2_load tpm2_unseal
-    [ -r /etc/lange/tpm/seal.pub ] || die "nothing is sealed"
-    DEV=$(findfs "$(cat /etc/lange/crypt)") || die "cannot find the encrypted partition"
+    [ -r "$TPMD/seal.pub" ] || die "nothing is sealed"
+    DEV=$(findfs "$(cat "$CRYPT")") || die "cannot find the encrypted partition"
     t=$(mktemp -d "${TMPDIR:-/tmp}/tpm.XXXXXX") || exit 1; trap 'rm -rf "$t"' EXIT
     export TPM2TOOLS_TCTI=device:/dev/tpmrm0
-    if tpm2_createprimary -Q -C o -c "$t/prim.ctx" && tpm2_load -Q -C "$t/prim.ctx" -u /etc/lange/tpm/seal.pub -r /etc/lange/tpm/seal.priv -c "$t/seal.ctx" && tpm2_unseal -c "$t/seal.ctx" -p pcr:sha256:7 > "$t/key" 2>/dev/null; then
-        cryptsetup luksRemoveKey "$DEV" "$t/key" || echo "warning: the TPM key slot could not be removed (remove it with cryptsetup luksRemoveKey)"
-    else echo "warning: the key cannot be unsealed in this state; remove the extra key slot by hand (cryptsetup luksDump)"; fi
-    rm -rf /etc/lange/tpm
-    for v in $(ls /boot/vmlinuz-* | sed 's|.*/vmlinuz-||'); do lange-mkinitramfs "$v"; done
+    if ! tpm2_createprimary -Q -C o -c "$t/prim.ctx" || ! tpm2_load -Q -C "$t/prim.ctx" -u "$TPMD/seal.pub" -r "$TPMD/seal.priv" -c "$t/seal.ctx" || ! tpm2_unseal -c "$t/seal.ctx" -p pcr:sha256:7 > "$t/key" 2>/dev/null; then
+        die "cannot unseal the TPM key in the current firmware state; TPM data was kept and the LUKS slot is unchanged"
+    fi
+    cryptsetup luksRemoveKey "$DEV" "$t/key" || die "could not remove the TPM LUKS slot; TPM data was kept"
+    rm -rf "$TPMD"
+    for v in $(ls "$BOOT"/vmlinuz-* | sed 's|.*/vmlinuz-||'); do lange-mkinitramfs "$v"; done
     publish; echo "TPM seal removed: the passphrase is asked at every boot again."
 }
 root_encrypted() { awk '$2=="/" {print $1}' /proc/mounts | grep -q '^/dev/mapper/'; }
@@ -190,7 +214,7 @@ var_payload() {   # $1 = name, $2 = vendor guid; the first 4 bytes of an efivarf
 }
 keys_ok() {
     G=8be4df61-93ca-11d2-aa0d-00e098032b8c; IG=d719b2cb-3d3a-4596-a3bc-dad00e67656f
-    [ -r "$D/db.esl" ] && [ -r "$D/PK.esl" ] && [ -r "$D/KEK.esl" ] || return 0   # keys from before this check: nothing to compare
+    [ -r "$D/db.esl" ] && [ -r "$D/PK.esl" ] && [ -r "$D/KEK.esl" ] || { KEYS_BAD="enrollment records missing; re-enroll LangeOS keys"; return 1; }
     for kv in "PK:$G:PK" "KEK:$G:KEK" "db:$IG:db"; do
         n=${kv%%:*}; r=${kv#*:}; g=${r%%:*}; f=${r#*:}
         var_payload "$n" "$g" | cmp -s - "$D/$f.esl" || { KEYS_BAD="$n"; return 1; }
