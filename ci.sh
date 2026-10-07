@@ -28,6 +28,10 @@ for r in a b; do
 done
 if cmp -s "$W/a.manifest" "$W/b.manifest"; then
     echo "reprodutivel: $(wc -l < "$W/a.manifest") arquivos idênticos em 2 builds ($PKGS)"
+    if [ -n "${MANIFEST_OUT:-}" ]; then
+        mkdir -p "$(dirname "$MANIFEST_OUT")"
+        cp "$W/a.manifest" "$MANIFEST_OUT"
+    fi
 else
     echo "NÃO reprodutível: $(diff "$W/a.manifest" "$W/b.manifest" | grep -c '^<') arquivo(s) diferem:"
     diff "$W/a.manifest" "$W/b.manifest" | grep '^<' | awk '{print "  " $NF}' | sort -u | head -40

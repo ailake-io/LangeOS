@@ -948,6 +948,53 @@ mod install_tests {
     }
 
     #[test]
+    fn install_restores_previous_files_after_a_late_filesystem_failure() {
+        let root = binpkg::tests::demo_root("txn-rollback", "1.0");
+        let stage = std::env::temp_dir().join(format!("lang-txn-stage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&stage);
+        std::fs::create_dir_all(stage.join("usr/bin")).unwrap();
+        std::fs::write(stage.join("usr/bin/demo"), "binary 2.0").unwrap();
+        std::os::unix::fs::symlink("new-target", stage.join("usr/bin/blocked")).unwrap();
+
+        // The installed manifest owns this path as a symlink, but the filesystem
+        // has a directory there. The regular-file pass succeeds before the later
+        // symlink pass fails, exercising restoration after partial installation.
+        let blocked = root.join("usr/bin/blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::write(blocked.join("keep"), "preserve").unwrap();
+        let installed = db::get(&root, "demo").unwrap().unwrap();
+        let mut files = installed.files;
+        files.push(db::FileEntry {
+            path: "/usr/bin/blocked".into(),
+            kind: db::FileKind::Symlink {
+                target: "old-target".into(),
+            },
+        });
+        db::record_install(
+            &root,
+            &db::pkg_dir(&root, "demo").join("recipe.toml"),
+            &installed.meta,
+            &files,
+        )
+        .unwrap();
+
+        let err = install_staging(&root, &stage, Some("demo")).unwrap_err();
+        assert!(err.to_string().contains("symlink"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("usr/bin/demo")).unwrap(),
+            "binary 1.0",
+            "the earlier successful replacement must be rolled back"
+        );
+        assert_eq!(
+            std::fs::read_to_string(blocked.join("keep")).unwrap(),
+            "preserve",
+            "the conflicting directory must remain intact"
+        );
+        let _ = std::fs::remove_dir_all(&stage);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn install_refuses_a_parent_symlink_that_escapes_the_root() {
         let base = std::env::temp_dir().join(format!("lang-parent-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);

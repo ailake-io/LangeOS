@@ -1,0 +1,51 @@
+name: Independent build reproducibility
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [a, b]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install build prerequisites
+        run: sudo apt-get update && sudo apt-get install -y build-essential bison flex python3 meson ninja-build pkg-config bc libelf-dev zlib1g-dev libssl-dev
+      - name: Require build namespaces
+        run: unshare --user --map-root-user --mount --pid --fork --net true
+      - name: Build twice and export reproducibility manifest
+        env:
+          KEEP: '1'
+          MANIFEST_OUT: ${{ runner.temp }}/manifest.txt
+        run: ./ci.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manifest-${{ matrix.worker }}
+          path: ${{ runner.temp }}/manifest.txt
+          if-no-files-found: error
+
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: manifest-a
+          path: ${{ runner.temp }}/a
+      - uses: actions/download-artifact@v4
+        with:
+          name: manifest-b
+          path: ${{ runner.temp }}/b
+      - name: Compare independent worker outputs
+        run: cmp -- '${{ runner.temp }}/a/manifest.txt' '${{ runner.temp }}/b/manifest.txt'

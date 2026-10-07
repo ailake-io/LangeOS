@@ -32,13 +32,13 @@ assinado (ex.: kernel gráfico) para um sistema que começou mínimo.
 
 | Métrica | Orçamento | Hoje |
 |---|---|---|
-| ISO server (live + instalador) | **≤ 60 MB** | 51 MB |
-| ISO desktop (kernel gráfico incluso) | ≤ 85 MB | a medir |
+| ISO server (live + instalador) | **≤ 60 MiB** | 58,1 MiB (ISO local de 2026-10-06) |
+| ISO desktop (kernel gráfico incluso) | ≤ 85 MiB | 66,8 MiB (ISO local de 2026-10-06) |
 | Imagem de contêiner mínima (`docker-min`) | ≤ 6 MB | 2,9 MB (Alpine 3.22: 8,6 MB) |
 | Imagem de contêiner com `apk`+`lang` (`docker`) | ≤ 15 MB | 12 MB (era 19 MB) |
 | Server instalado, RAM ociosa | ≤ 32 MB | 16 MB |
 | Desktop com sessão, RAM em uso | ≤ 160 MB | ~100 MB |
-| Server, boot até o login | ≤ 10 s (KVM) | a medir |
+| Server, boot até o login | ≤ 10 s (KVM) | a medir em KVM; smoke boot em TCG chegou ao assistente em < 70 s |
 | Server, disco instalado | ≤ 150 MB | ~90 MB |
 
 ## Linha de base de segurança (`lange-audit` deve passar)
@@ -57,14 +57,29 @@ está configurado para consultar advisories RustSec. A consulta não pôde ser e
 de acesso à rede. Itens que exigem credenciais, infraestrutura ou hardware estão separados para não serem
 confundidos com validações locais.
 
+Os tamanhos acima foram lidos dos artefatos locais existentes; eles não foram reconstruídos durante esta rodada.
+O boot em TCG confirma inicialização em BIOS/UEFI, mas não mede a meta de performance em KVM.
+O teste instalado usou a edição `base` porque não há rede; nela o `lange-audit` avisa que nftables não está
+instalado e, por isso, não verifica a política do firewall. A edição `server` inclui nftables, mas não foi
+possível testá-la sem baixar os pacotes.
+
+Retentativa nesta máquina em 2026-10-07: `cargo audit` continuou sem acesso ao repositório RustSec; o GitHub
+CLI não autenticou e a API não respondeu, então os workflows remotos não puderam ser disparados. `/dev/kvm`
+continua ausente. A instalação e o boot BIOS/UEFI passaram em TCG; QEMU não conectou ao `swtpm` porque o
+sandbox recusou o socket Unix. O host expõe GPUs Intel e AMD, mas isso não valida drivers do LangeOS em hardware.
+
 ### Executável neste repositório/CI
 
 - [x] Verificar formatação Rust e Clippy em cada push e pull request.
 - [x] Configurar consulta de advisories RustSec do `Cargo.lock` em CI.
+- [x] Testar em QEMU TCG o boot da ISO server por BIOS e UEFI até o assistente de primeiro uso.
+- [x] Instalar a edição `base` em disco qcow2 descartável por BIOS; iniciar o sistema instalado por BIOS e UEFI/OVMF e executar `lange-audit` nos dois boots.
+- [x] Testar que uma falha tardia no filesystem durante a instalação de arquivos restaura os arquivos já substituídos.
+- [x] Preparar workflow manual/de release para comparar manifests de builds feitos em workers independentes.
 - [ ] Executar `lange-audit` e instalação/atualização/rollback em VMs BIOS e UEFI no CI.
 - [ ] Comparar artefatos reprodutíveis entre workers independentes e guardar toolchain/entradas do build.
 - [ ] Medir e impor limites de tamanho da ISO desktop, tempo de boot, RAM ociosa e duração de instalação.
-- [ ] Testar falhas durante atualização (interrupção, disco cheio, reinício) e recuperação de Secure Boot/LUKS.
+- [ ] Testar falhas de atualização por interrupção, disco cheio e reinício, além da recuperação de Secure Boot/LUKS.
 
 ### Depende de ambiente externo
 
