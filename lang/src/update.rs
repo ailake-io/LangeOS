@@ -13,6 +13,10 @@ use anyhow::{bail, ensure, Context, Result};
 use minisign_verify::{PublicKey, Signature};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use tough::{
+    ExpirationEnforcement, Limits as TufLimits, Prefix, Repository, RepositoryLoader, TargetName,
+};
+use url::Url;
 
 const MAX_PACKAGE_DOWNLOAD_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const MIN_VALID_CLOCK_UNIX: u64 = 1_767_225_600;
@@ -30,6 +34,7 @@ pub struct IndexPkg {
     pub sha256: String,
     pub size: u64,
     pub file: String,
+    pub target_path: String,
     pub security: bool,
     pub reboot: bool,
 }
@@ -230,6 +235,7 @@ pub fn parse_index(text: &str) -> Result<Index> {
                     sha256: sha.to_string(),
                     size,
                     file: file.to_string(),
+                    target_path: format!("pkgs/{file}"),
                     security: flags.split(',').any(|x| x == "security"),
                     reboot: flags.split(',').any(|x| x == "reboot"),
                 });
@@ -296,6 +302,7 @@ pub fn build_repo_index(
             sha256: fetch::sha256_file(&path)?,
             size: std::fs::metadata(&path)?.len(),
             file: path.file_name().unwrap().to_string_lossy().into_owned(),
+            target_path: format!("pkgs/{}", path.file_name().unwrap().to_string_lossy()),
         });
     }
     pkgs.sort_by(|a, b| a.name.cmp(&b.name).then(a.arch.cmp(&b.arch)));
@@ -489,6 +496,31 @@ fn verify_sig(root: &Path, data: &[u8], sig: &str) -> Result<()> {
 
 /// Download and verify the repository index; refuses an older serial or an expired index.
 pub fn sync(root: &Path) -> Result<Index> {
+    if crate::config::Config::load(root)?.update.protocol == crate::config::UpdateProtocol::Tuf {
+        let idx = load_tuf_index(root, true)?;
+        println!(
+            "synced TUF repository: snapshot {}, {} packages",
+            idx.serial,
+            idx.pkgs.len()
+        );
+        if let Ok(p) = plan_from(root, &idx) {
+            write_summary(root, &p);
+            let n = security_count(&p);
+            if n > 0 {
+                println!(
+                    "{}",
+                    colour(
+                        std::io::IsTerminal::is_terminal(&std::io::stdout()),
+                        "1;31",
+                        &format!(
+                            "!! {n} SECURITY update(s) available: run `lang upgrade --security`"
+                        )
+                    )
+                );
+            }
+        }
+        return Ok(idx);
+    }
     let url = repo_url(root)?;
     let data = read_url(&format!("{url}/INDEX"), 16 << 20)?;
     // INDEX.minisig stays as a single-signature compatibility file for older clients.
@@ -555,6 +587,9 @@ pub fn sync(root: &Path) -> Result<Index> {
 }
 
 fn load_index(root: &Path) -> Result<Index> {
+    if crate::config::Config::load(root)?.update.protocol == crate::config::UpdateProtocol::Tuf {
+        return load_tuf_index(root, false);
+    }
     let st = state(root).join("index");
     let data = std::fs::read(st.join("INDEX")).context("no synced index: run `lang sync` first")?;
     let signatures = st.join("INDEX.signatures");
@@ -862,6 +897,9 @@ fn apply(root: &Path, url: &str, u: &Upgrade) -> Result<()> {
 
 /// Download `pkg` from the repository, verify it against the signed index entry, and install it.
 fn fetch_and_install(root: &Path, url: &str, pkg: &IndexPkg) -> Result<()> {
+    if crate::config::Config::load(root)?.update.protocol == crate::config::UpdateProtocol::Tuf {
+        return fetch_tuf_and_install(root, pkg);
+    }
     // streamed to a file: memory use does not depend on the package size
     let pkgfile = tmpdir(root, &format!("dl-{}", pkg.name))?.join(&pkg.file);
     let n = download(&format!("{url}/pkgs/{}", pkg.file), &pkgfile, pkg.size)?;
@@ -886,6 +924,194 @@ fn fetch_and_install(root: &Path, url: &str, pkg: &IndexPkg) -> Result<()> {
     };
     install_package(root, &pkgfile, Some(&expect))?;
     let _ = std::fs::remove_dir_all(pkgfile.parent().unwrap());
+    Ok(())
+}
+
+fn tuf_runtime() -> Result<&'static tokio::runtime::Runtime> {
+    static RUNTIME: std::sync::OnceLock<std::result::Result<tokio::runtime::Runtime, String>> =
+        std::sync::OnceLock::new();
+    match RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())
+    }) {
+        Ok(runtime) => Ok(runtime),
+        Err(error) => bail!("creating TUF runtime: {error}"),
+    }
+}
+
+fn tuf_urls(root: &Path) -> Result<(Url, Url)> {
+    let base = repo_url(root)?;
+    ensure!(
+        base.starts_with("https://") || base.starts_with("file://"),
+        "TUF repository URL must use https:// or file://"
+    );
+    Ok((
+        Url::parse(&format!("{}/metadata/", base.trim_end_matches('/')))
+            .context("invalid TUF metadata URL")?,
+        Url::parse(&format!("{}/targets/", base.trim_end_matches('/')))
+            .context("invalid TUF targets URL")?,
+    ))
+}
+
+fn load_tuf_repository(root: &Path, remote: bool) -> Result<Repository> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let pinned_root_path = root.join("etc/lang/update.root.json");
+    let pinned_root = std::fs::read(&pinned_root_path).with_context(|| {
+        format!(
+            "missing trusted TUF root {} (provision this out-of-band before enabling TUF)",
+            pinned_root_path.display()
+        )
+    })?;
+    let (remote_metadata_url, targets_url) = tuf_urls(root)?;
+    let tuf_state = state(root).join("tuf");
+    let datastore = tuf_state.join("datastore");
+    let cached_metadata = tuf_state.join("metadata");
+    crate::ensure_parent_within_root(root, Path::new("var/lib/lang/tuf/datastore"))?;
+    std::fs::create_dir_all(&datastore)?;
+    ensure!(
+        !std::fs::symlink_metadata(&datastore)?
+            .file_type()
+            .is_symlink(),
+        "TUF datastore must not be a symlink"
+    );
+    std::fs::set_permissions(&datastore, std::fs::Permissions::from_mode(0o700))?;
+    let metadata_url = if remote {
+        remote_metadata_url
+    } else {
+        ensure!(
+            cached_metadata.is_dir(),
+            "no cached TUF metadata: run `lang sync` first"
+        );
+        Url::from_directory_path(&cached_metadata)
+            .map_err(|_| anyhow::anyhow!("cannot construct local TUF metadata URL"))?
+    };
+    let limits = TufLimits {
+        max_root_size: 256 * 1024,
+        max_targets_size: 16 * 1024 * 1024,
+        max_timestamp_size: 256 * 1024,
+        max_snapshot_size: 2 * 1024 * 1024,
+        max_root_updates: 128,
+    };
+    let runtime = tuf_runtime()?;
+    let repository = runtime.block_on(async {
+        RepositoryLoader::new(&pinned_root, metadata_url, targets_url)
+            .datastore(&datastore)
+            .limits(limits)
+            .expiration_enforcement(ExpirationEnforcement::Safe)
+            .load()
+            .await
+    })?;
+    if remote {
+        runtime.block_on(repository.cache_metadata(&cached_metadata, true))?;
+    }
+    Ok(repository)
+}
+
+fn load_tuf_index(root: &Path, remote: bool) -> Result<Index> {
+    let repository = load_tuf_repository(root, remote)?;
+    let mut pkgs = Vec::new();
+    for (target_name, target) in repository.all_targets() {
+        pkgs.push(package_from_tuf_target(target_name.raw(), target)?);
+    }
+    Ok(Index {
+        serial: repository.snapshot().signed.version.get(),
+        // Tough enforces all metadata expiry timestamps; this value is not used in TUF mode.
+        expires: u64::MAX,
+        pkgs,
+    })
+}
+
+fn package_from_tuf_target(raw_name: &str, target: &tough::schema::Target) -> Result<IndexPkg> {
+    let fields: Vec<_> = raw_name.split('/').collect();
+    ensure!(
+        fields.len() == 1,
+        "LangeOS TUF package targets must be flat: {raw_name}"
+    );
+    let fields: Vec<_> = raw_name.split("--").collect();
+    ensure!(
+        fields.len() == 7 && fields[0] == "langos" && ["normal", "security"].contains(&fields[1]),
+        "unexpected LangeOS TUF target path: {raw_name}"
+    );
+    let category = fields[1];
+    let name = String::from_utf8(hex::decode(fields[2]).context("invalid TUF package name")?)?;
+    let version =
+        String::from_utf8(hex::decode(fields[3]).context("invalid TUF package version")?)?;
+    let release: u32 = fields[4]
+        .strip_prefix('r')
+        .context("TUF target has invalid package release")?
+        .parse()?;
+    let arch =
+        String::from_utf8(hex::decode(fields[5]).context("invalid TUF package architecture")?)?;
+    let file = String::from_utf8(hex::decode(fields[6]).context("invalid TUF package filename")?)?;
+    ensure!(
+        file == format!("{name}-{version}-r{release}-{arch}.lang"),
+        "TUF target filename does not match its package metadata: {raw_name}"
+    );
+    ensure!(
+        !name.is_empty()
+            && name != "."
+            && name != ".."
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+_.-".contains(&b))
+            && !arch.is_empty()
+            && arch
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+_.-".contains(&b)),
+        "TUF target contains invalid package or architecture name: {raw_name}"
+    );
+    let digest = target.hashes.sha256.clone().into_vec();
+    ensure!(digest.len() == 32, "TUF target has a non-SHA256 digest");
+    let sha256 = digest
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    ensure!(target.length > 0, "TUF package target is empty: {raw_name}");
+    ensure!(
+        target.length <= MAX_PACKAGE_DOWNLOAD_BYTES,
+        "TUF package exceeds the maximum supported size: {raw_name}"
+    );
+    let reboot = name.starts_with("linux-kernel");
+    Ok(IndexPkg {
+        name,
+        version,
+        release,
+        arch,
+        sha256,
+        size: target.length,
+        file,
+        target_path: raw_name.to_string(),
+        security: category == "security",
+        reboot,
+    })
+}
+
+fn fetch_tuf_and_install(root: &Path, pkg: &IndexPkg) -> Result<()> {
+    let repository = load_tuf_repository(root, true)?;
+    let target = TargetName::new(pkg.target_path.clone())?;
+    let directory = tmpdir(root, &format!("tuf-dl-{}", pkg.name))?;
+    let runtime = tuf_runtime()?;
+    runtime.block_on(repository.save_target(&target, &directory, Prefix::None))?;
+    let pkgfile = directory.join(&pkg.target_path);
+    ensure!(pkgfile.is_file(), "TUF package target was not saved");
+    let expect = Upgrade {
+        installed: db::Meta {
+            name: pkg.name.clone(),
+            version: String::new(),
+            release: 0,
+            installed_at: 0,
+            features: vec![],
+            dependencies: vec![],
+            reason: db::REASON_EXPLICIT.to_string(),
+        },
+        new: pkg.clone(),
+        held: false,
+    };
+    install_package(root, &pkgfile, Some(&expect))?;
+    let _ = std::fs::remove_dir_all(directory);
     Ok(())
 }
 
@@ -1164,6 +1390,40 @@ mod tests {
     }
 
     #[test]
+    fn tuf_targets_map_to_packages_and_reject_unsafe_layouts() {
+        let target = tough::schema::Target {
+            length: 42,
+            hashes: tough::schema::Hashes {
+                sha256: vec![0xab; 32].into(),
+                _extra: std::collections::HashMap::new(),
+            },
+            custom: std::collections::HashMap::new(),
+            _extra: std::collections::HashMap::new(),
+        };
+        let pkg = package_from_tuf_target(
+            "langos--security--64656d6f--312e32--r3--7838365f3634--64656d6f2d312e322d72332d7838365f36342e6c616e67",
+            &target,
+        )
+        .unwrap();
+        assert_eq!(pkg.name, "demo");
+        assert_eq!(pkg.version, "1.2");
+        assert_eq!(pkg.release, 3);
+        assert!(pkg.security);
+        assert_eq!(pkg.size, 42);
+        assert_eq!(pkg.sha256, "ab".repeat(32));
+        assert!(package_from_tuf_target(
+            "langos--normal--2e2e--31--r1--78--2e2e2d312d72312d782e6c616e67",
+            &target
+        )
+        .is_err());
+        assert!(package_from_tuf_target(
+            "langos--normal--64656d6f--31--rx--78--64656d6f2d312d72312d782e6c616e67",
+            &target
+        )
+        .is_err());
+    }
+
+    #[test]
     fn trusted_keyring_migration_uses_legacy_only_when_keyring_is_absent() {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1245,6 +1505,7 @@ mod tests {
             sha256: "0".repeat(64),
             size: 1,
             file: "f.lang".into(),
+            target_path: "pkgs/f.lang".into(),
             security: sec,
             reboot: false,
         };
@@ -1342,6 +1603,7 @@ mod tests {
                 sha256: "0".repeat(64),
                 size: 1,
                 file: "x.lang".into(),
+                target_path: "pkgs/x.lang".into(),
                 security: true,
                 reboot: false,
             }],

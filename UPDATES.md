@@ -9,7 +9,7 @@ instalado sem assinatura válida; toda atualização pode ser desfeita.
  receitas (git)  ──►  build limpo no CI (sandbox, ambiente reproduzível)
                           │  lang pack  → pkgs/NOME-VERSÃO-rN-ARCH.lang
                           ▼
-              repositório estático  (INDEX + INDEX.minisig + INDEX.signatures + pkgs/)
+              repositório estático (modo legado: INDEX + assinaturas + pkgs/; modo TUF: metadata/ + targets/)
                           │   HTTPS (qualquer host estático) ou file://
                           ▼
    máquina do usuário:  lang sync  →  lang upgrade  →  lange-update-grub
@@ -30,6 +30,23 @@ instalado sem assinatura válida; toda atualização pode ser desfeita.
 - **Chaves privadas**: as chaves de release devem ficar **offline**, fora do repositório e do CI. A chave
   versionada atual serve apenas para desenvolvimento. Antes de distribuir a release, substitua o grupo
   `development` por chaves de release independentes, por exemplo um quorum de 2 entre 3 custodiante(s).
+
+### Modo TUF
+
+O cliente também oferece o protocolo [TUF 1.0](https://theupdateframework.github.io/specification/v1.0.36/),
+via biblioteca `tough`. Ative-o com `protocol = "tuf"` em `[update]` e instale
+`/etc/lang/update.root.json` por um canal confiável fora de banda. Esse root é o ponto inicial de confiança;
+sem ele, o cliente falha fechado. O cliente valida root, timestamp, snapshot e targets, incluindo assinaturas
+e limiares por papel, versões anti-rollback, expiração, hashes e tamanhos, e guarda estado local em
+`/var/lib/lang/tuf/datastore`. Use `metadata/` e `targets/` na raiz do repositório. O modo aceita `https://`
+e `file://` (o segundo é útil para testes locais).
+
+O LangeOS representa cada pacote como um target plano com campos codificados no nome; os metadados
+assinados do TUF fornecem hash e tamanho. O cliente atualmente usa somente o papel top-level `targets`;
+delegações não estão implementadas. Para montar um repositório local, use
+`contrib/publish-tuf.sh ROOT SAÍDA SERIAL --root ROOT.json --key CHAVE [--key CHAVE ...] [--security pacote,pacote]`.
+O comando requer `lang`, `tuftool` e chaves privadas de targets/snapshot/timestamp. Mantenha a raiz e as
+chaves de produção fora do checkout, CI comum e servidor de hospedagem.
 
 ### Rotação e recuperação do keyring
 
@@ -53,9 +70,9 @@ instalado sem assinatura válida; toda atualização pode ser desfeita.
 4. Depois do prazo de migração, publique um keyring só com `new`, assinado pelo quorum novo. Clientes que
    ficaram offline com o keyring antigo precisarão primeiro receber uma atualização assinada por uma chave
    ainda confiável para eles; defina esse prazo e o canal de suporte antes da troca.
-5. Se o quorum confiável for perdido ou comprometido antes da transição, o protocolo atual não tem uma
-   raiz de recuperação independente: reinstale/recupere por mídia confiável com um keyring novo. Para
-   recuperação e rotação de raiz autenticadas no próprio cliente, adote TUF em uma evolução futura.
+5. No modo legado, se o quorum confiável for perdido ou comprometido antes da transição, não há raiz de
+   recuperação independente: reinstale/recupere por mídia confiável com um keyring novo. No modo TUF, a
+   rotação de root segue o protocolo TUF e exige as assinaturas da raiz confiável atual e da nova raiz.
 
 Se um administrador alterou `/etc/lang/update.keys`, o instalador preserva o arquivo e grava o novo como
 `/etc/lang/update.keys.lang-new`. Revise e instale esse arquivo conscientemente, mantendo uma cópia do
@@ -105,12 +122,13 @@ explícita (nova release do LangeOS), não uma atualização silenciosa.
 
 - `stable` e `develop`: dois repositórios independentes (URLs diferentes, cada um com seu `serial`).
   O canal é só o `url` em `/etc/lang/lang.toml`.
-- Montar: `contrib/publish.sh ROOT SAÍDA SERIAL --key CHAVE1 --key CHAVE2 [--legacy-key CHAVE_ANTIGA] [--security pacote,pacote]`. `ROOT`
+- Montar (legado): `contrib/publish.sh ROOT SAÍDA SERIAL --key CHAVE1 --key CHAVE2 [--legacy-key CHAVE_ANTIGA] [--security pacote,pacote]`. `ROOT`
   é um root `lang` construído a partir das receitas da release, num builder limpo. `SAÍDA` precisa ainda
   não existir: o script monta os pacotes e metadados numa pasta temporária nova e só então renomeia para o
   destino, evitando carregar pacotes obsoletos. Repita `--key` para cada assinatura de quorum. A primeira
   chave assina `INDEX.minisig`; `--legacy-key` pode manter uma assinatura antiga durante a migração. Chaves
   criptografadas pedem a senha; `ALLOW_PASSWORDLESS_SIGNING=1` é apenas para testes locais descartáveis.
+- Montar (TUF): `contrib/publish-tuf.sh ROOT SAÍDA SERIAL --root ROOT.json --key CHAVE [--key CHAVE ...] [--security pacote,pacote]` cria um repositório TUF novo. Confira as expirações e versões dos metadados antes de publicar. Teste primeiro com chaves descartáveis e um root local.
 - Hospedar: não aponte o script para o diretório ativo do canal. Valide a pasta montada num root de teste;
   envie primeiro os `.lang` imutáveis, depois `INDEX.minisig` e `INDEX.signatures`, e substitua `INDEX` por
   último. Configure o índice e as assinaturas para revalidação a cada acesso (TTL mínimo zero no CDN), pois
@@ -130,9 +148,10 @@ explícita (nova release do LangeOS), não uma atualização silenciosa.
 | Atualização quebra o sistema | cópia de rollback + kernel anterior no menu + `rollback` |
 | Comprometimento de uma chave | limiar de assinatura por grupo; durante a rotação, grupos antigo e novo podem coexistir |
 
-Limitações conhecidas: o keyring e os quorums são específicos do LangeOS; o protocolo ainda não implementa
-os papéis root/targets/snapshot/timestamp do TUF. O parser, os quorums, a aceitação dos grupos antigo e
-novo e a rejeição de downgrade abaixo do limiar foram testados localmente com chaves descartáveis; falta
-ensaiar a cerimônia de rotação/recuperação usando as chaves de produção antes de `stable`. `expires` exige
-relógio confiável e o cliente recusa índices quando o relógio está antes do epoch mínimo de 2026; o
-repositório ainda não está hospedado; a chave instalada é de desenvolvimento.
+Limitações e pendências: o modo TUF foi testado localmente com `file://`, chaves descartáveis, rejeição de
+target adulterado e instalação de pacote válido. A implementação usa `tough` (TUF 1.0.0) e ainda não
+suporta papéis delegados. O TUF requer root e chaves de produção provisionados por cerimônia fora de banda;
+isso, a atualização da imagem base para instalar o root, testes de rotação/recuperação com essas chaves e a
+hospedagem dos canais continuam pendentes. O modo legado permanece disponível para compatibilidade.
+No modo legado, `expires` exige relógio confiável e o cliente recusa índices quando o relógio está antes do
+epoch mínimo de 2026; a chave instalada atualmente é de desenvolvimento.

@@ -20,6 +20,17 @@ pub struct Config {
 #[derive(Debug, Default, Deserialize)]
 pub struct Update {
     pub url: Option<String>,
+    /// `legacy` verifies the LangeOS INDEX signature; `tuf` uses a pinned TUF root and role metadata.
+    #[serde(default)]
+    pub protocol: UpdateProtocol,
+}
+
+#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpdateProtocol {
+    #[default]
+    Legacy,
+    Tuf,
 }
 
 #[derive(Debug, Deserialize)]

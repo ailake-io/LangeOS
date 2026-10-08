@@ -6,5 +6,6 @@
 
 [update]
 # The binary update repository. Set the one you trust, then run: doas lang sync
-# (the index must meet the key thresholds in /etc/lang/update.keys; update.pub is legacy fallback)
+# Default protocol is legacy minisign. TUF mode requires /etc/lang/update.root.json provisioned out of band.
+# protocol = "tuf"
 # url = "https://updates.example.org/langeos/stable"
