@@ -3,6 +3,8 @@ name: Independent build reproducibility
 on:
   workflow_dispatch:
   push:
+    branches:
+      - codex/security-performance-hardening
     tags:
       - 'v*'
 

@@ -75,7 +75,7 @@ sandbox recusou o socket Unix. O host expõe GPUs Intel e AMD, mas isso não val
 - [x] Testar em QEMU TCG o boot da ISO server por BIOS e UEFI até o assistente de primeiro uso.
 - [x] Instalar a edição `base` em disco qcow2 descartável por BIOS; iniciar o sistema instalado por BIOS e UEFI/OVMF e executar `lange-audit` nos dois boots.
 - [x] Testar que uma falha tardia no filesystem durante a instalação de arquivos restaura os arquivos já substituídos.
-- [x] Preparar workflow manual/de release para comparar manifests de builds feitos em workers independentes.
+- [x] Preparar workflow de push nesta branch, manual/de release para comparar manifests de builds feitos em workers independentes.
 - [ ] Executar `lange-audit` e instalação/atualização/rollback em VMs BIOS e UEFI no CI.
 - [ ] Comparar artefatos reprodutíveis entre workers independentes e guardar toolchain/entradas do build.
 - [ ] Medir e impor limites de tamanho da ISO desktop, tempo de boot, RAM ociosa e duração de instalação.
