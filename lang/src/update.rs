@@ -15,6 +15,11 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const MAX_PACKAGE_DOWNLOAD_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+const MIN_VALID_CLOCK_UNIX: u64 = 1_767_225_600;
+const MAX_UPDATE_KEYS: usize = 64;
+const MAX_UPDATE_SIGNATURES: usize = 64;
+const MULTISIG_HEADER: &str = "LANGE-UPDATE-SIGNATURES-V1";
+const KEYRING_HEADER: &str = "LANGE-UPDATE-KEYRING-V1";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct IndexPkg {
@@ -34,6 +39,129 @@ pub struct Index {
     pub serial: u64,
     pub expires: u64,
     pub pkgs: Vec<IndexPkg>,
+}
+
+#[derive(Debug)]
+struct SigningGroup {
+    name: String,
+    threshold: usize,
+    keys: Vec<PublicKey>,
+}
+
+fn parse_keyring(text: &str) -> Result<Vec<SigningGroup>> {
+    ensure!(text.len() <= 64 * 1024, "update keyring is too large");
+    let mut lines = text.lines();
+    ensure!(
+        lines.next() == Some(KEYRING_HEADER),
+        "unsupported update keyring format"
+    );
+    let mut groups = Vec::<SigningGroup>::new();
+    let mut seen_key_data = Vec::<String>::new();
+    let mut total_keys = 0usize;
+    let mut current: Option<SigningGroup> = None;
+    while let Some(line) = lines.next() {
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("group ") {
+            if let Some(group) = current.take() {
+                ensure!(
+                    group.threshold <= group.keys.len(),
+                    "key threshold exceeds keys in group {}",
+                    group.name
+                );
+                groups.push(group);
+            }
+            let fields: Vec<_> = rest.split_whitespace().collect();
+            ensure!(fields.len() == 2, "bad update keyring group: {line}");
+            let name = fields[0];
+            ensure!(
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)),
+                "bad update keyring group name: {name}"
+            );
+            ensure!(
+                !groups.iter().any(|group| group.name == name),
+                "duplicate update keyring group: {name}"
+            );
+            let threshold: usize = fields[1].parse().context("invalid key threshold")?;
+            ensure!(threshold > 0, "key threshold must be positive");
+            current = Some(SigningGroup {
+                name: name.to_string(),
+                threshold,
+                keys: Vec::new(),
+            });
+            continue;
+        }
+        ensure!(
+            line.starts_with("untrusted comment: minisign public key:"),
+            "unexpected update keyring line: {line}"
+        );
+        let encoded = lines.next().context("missing minisign public key data")?;
+        let key = PublicKey::decode(&format!("{line}\n{encoded}"))
+            .map_err(|e| anyhow::anyhow!("bad minisign public key: {e}"))?;
+        let group = current
+            .as_mut()
+            .context("minisign key appears before a group")?;
+        ensure!(
+            !seen_key_data.iter().any(|previous| previous == encoded),
+            "duplicate public key in update keyring"
+        );
+        seen_key_data.push(encoded.to_string());
+        total_keys += 1;
+        ensure!(
+            total_keys <= MAX_UPDATE_KEYS,
+            "too many update signing keys"
+        );
+        group.keys.push(key);
+    }
+    if let Some(group) = current {
+        ensure!(
+            group.threshold <= group.keys.len(),
+            "key threshold exceeds keys in group {}",
+            group.name
+        );
+        groups.push(group);
+    }
+    ensure!(!groups.is_empty(), "update keyring has no signing groups");
+    Ok(groups)
+}
+
+fn trusted_signing_groups(root: &Path) -> Result<Vec<SigningGroup>> {
+    let keyring = root.join("etc/lang/update.keys");
+    if keyring.exists() {
+        return parse_keyring(
+            &std::fs::read_to_string(&keyring)
+                .with_context(|| format!("reading trusted update keyring {}", keyring.display()))?,
+        );
+    }
+    // Backward compatibility for installations that have not yet received update.keys.
+    let key = root.join("etc/lang/update.pub");
+    let public = PublicKey::from_file(&key)
+        .map_err(|e| anyhow::anyhow!("no usable trusted key {}: {e}", key.display()))?;
+    Ok(vec![SigningGroup {
+        name: "legacy".into(),
+        threshold: 1,
+        keys: vec![public],
+    }])
+}
+
+fn validate_index_freshness(idx: &Index, now: u64) -> Result<()> {
+    // Expiry only prevents a freeze attack when the system clock is trustworthy. Fail closed
+    // before the build epoch rather than treating an unsynchronised clock as permission to use
+    // an indefinitely old cached index.
+    ensure!(
+        now > MIN_VALID_CLOCK_UNIX,
+        "the system clock is not set (before 2026): synchronise it (chronyd / `date -s`) and retry; refusing to trust an index without a valid time"
+    );
+    ensure!(
+        idx.expires > now,
+        "the repository index has expired (serial {}): refusing a stale index",
+        idx.serial
+    );
+    Ok(())
 }
 
 pub fn parse_index(text: &str) -> Result<Index> {
@@ -237,6 +365,38 @@ fn read_url(url: &str, limit: u64) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
+fn read_url_optional(url: &str, limit: u64) -> Result<Option<Vec<u8>>> {
+    let mut buf = Vec::new();
+    if let Some(path) = url.strip_prefix("file://") {
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e).with_context(|| url.to_string()),
+        };
+        file.take(limit + 1).read_to_end(&mut buf)?;
+    } else if url.starts_with("https://") {
+        let response = match ureq::get(url)
+            .timeout(std::time::Duration::from_secs(60))
+            .call()
+        {
+            Ok(response) => response,
+            Err(ureq::Error::Status(404, _)) => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("GET {url}")),
+        };
+        response
+            .into_reader()
+            .take(limit + 1)
+            .read_to_end(&mut buf)?;
+    } else {
+        bail!("repository URLs must be https:// or file:// ({url})");
+    }
+    ensure!(
+        buf.len() as u64 <= limit,
+        "{url} is larger than {limit} bytes"
+    );
+    Ok(Some(buf))
+}
+
 fn state(root: &Path) -> PathBuf {
     root.join("var/lib/lang")
 }
@@ -251,33 +411,96 @@ fn repo_url(root: &Path) -> Result<String> {
     )
 }
 
+fn parse_signatures(text: &str) -> Result<Vec<Signature>> {
+    if !text.starts_with(&format!("{MULTISIG_HEADER}\n")) {
+        return Ok(vec![
+            Signature::decode(text).map_err(|e| anyhow::anyhow!("bad INDEX.minisig: {e}"))?
+        ]);
+    }
+    let lines: Vec<_> = text.lines().skip(1).collect();
+    ensure!(
+        !lines.is_empty() && lines.len() % 5 == 0,
+        "malformed multi-signature bundle"
+    );
+    let count = lines.len() / 5;
+    ensure!(
+        count <= MAX_UPDATE_SIGNATURES,
+        "too many signatures in update bundle"
+    );
+    let mut signatures = Vec::with_capacity(count);
+    for block in lines.chunks_exact(5) {
+        ensure!(block[0] == "signature", "malformed multi-signature entry");
+        signatures.push(
+            Signature::decode(&block[1..].join("\n"))
+                .map_err(|e| anyhow::anyhow!("bad signature in INDEX.signatures: {e}"))?,
+        );
+    }
+    Ok(signatures)
+}
+
+fn verify_signatures(groups: &[SigningGroup], data: &[u8], text: &str) -> Result<()> {
+    let signatures = parse_signatures(text)?;
+    let mut valid = groups
+        .iter()
+        .map(|group| vec![false; group.keys.len()])
+        .collect::<Vec<_>>();
+    let mut recognized = 0usize;
+    for signature in &signatures {
+        for (group_index, group) in groups.iter().enumerate() {
+            for (key_index, key) in group.keys.iter().enumerate() {
+                if key.verify(data, signature, false).is_ok() {
+                    valid[group_index][key_index] = true;
+                    recognized += 1;
+                }
+            }
+        }
+    }
+    ensure!(
+        recognized > 0,
+        "no trusted signature found for update INDEX"
+    );
+    for (group, signers) in groups.iter().zip(valid.iter()) {
+        let count = signers.iter().filter(|ok| **ok).count();
+        if count >= group.threshold {
+            return Ok(());
+        }
+    }
+    let requirements = groups
+        .iter()
+        .zip(valid.iter())
+        .map(|(group, signers)| {
+            format!(
+                "{}: {}/{}",
+                group.name,
+                signers.iter().filter(|ok| **ok).count(),
+                group.threshold
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    bail!("INDEX signature threshold not met ({requirements})")
+}
+
 fn verify_sig(root: &Path, data: &[u8], sig: &str) -> Result<()> {
-    // a separate key from /etc/lang/repo.pub (which verifies a *source* recipe repository): updates are trusted on their own
-    let key = root.join("etc/lang/update.pub");
-    let pk = PublicKey::from_file(&key)
-        .map_err(|e| anyhow::anyhow!("no usable trusted key {}: {e}", key.display()))?;
-    let sig = Signature::decode(sig).map_err(|e| anyhow::anyhow!("bad INDEX.minisig: {e}"))?;
-    pk.verify(data, &sig, false)
-        .map_err(|e| anyhow::anyhow!("INDEX signature invalid: {e}"))
+    // This trust store is separate from repo.pub, which authenticates source recipes.
+    let groups = trusted_signing_groups(root)?;
+    verify_signatures(&groups, data, sig)
 }
 
 /// Download and verify the repository index; refuses an older serial or an expired index.
 pub fn sync(root: &Path) -> Result<Index> {
     let url = repo_url(root)?;
     let data = read_url(&format!("{url}/INDEX"), 16 << 20)?;
-    let sig = String::from_utf8(read_url(&format!("{url}/INDEX.minisig"), 64 << 10)?)?;
+    // INDEX.minisig stays as a single-signature compatibility file for older clients.
+    let legacy_sig = read_url(&format!("{url}/INDEX.minisig"), 64 << 10)?;
+    let multisig = read_url_optional(&format!("{url}/INDEX.signatures"), 64 << 10)?;
+    let sig = match &multisig {
+        Some(bytes) => std::str::from_utf8(bytes)?.to_string(),
+        None => String::from_utf8(legacy_sig.clone())?,
+    };
     verify_sig(root, &data, &sig)?;
     let idx = parse_index(std::str::from_utf8(&data)?)?;
-    let now = db::now_unix();
-    // Fail closed: expiry is what stops a hostile mirror from freezing you on an old index, and it is
-    // only meaningful with a sane clock. A clock before the build epoch (no RTC, NTP not yet synced)
-    // means we cannot tell, so refuse instead of silently skipping the check.
-    ensure!(now > 1_767_225_600, "the system clock is not set (before 2026): synchronise it (chronyd / `date -s`) and retry; refusing to trust an index without a valid time");
-    ensure!(
-        idx.expires > now,
-        "the repository index has expired (serial {}): refusing a stale index",
-        idx.serial
-    );
+    validate_index_freshness(&idx, db::now_unix())?;
     let st = state(root);
     std::fs::create_dir_all(st.join("index"))?;
     // the last serial seen: absent on the very first sync, but a present-and-unreadable file is an error
@@ -302,7 +525,12 @@ pub fn sync(root: &Path) -> Result<Index> {
         );
     }
     std::fs::write(st.join("index/INDEX"), &data)?;
-    std::fs::write(st.join("index/INDEX.minisig"), &sig)?;
+    std::fs::write(st.join("index/INDEX.minisig"), &legacy_sig)?;
+    if let Some(sig) = multisig {
+        std::fs::write(st.join("index/INDEX.signatures"), sig)?;
+    } else {
+        let _ = std::fs::remove_file(st.join("index/INDEX.signatures"));
+    }
     std::fs::write(st.join("index.serial"), format!("{}\n", idx.serial))?;
     println!(
         "synced {url}: serial {}, {} packages",
@@ -329,12 +557,16 @@ pub fn sync(root: &Path) -> Result<Index> {
 fn load_index(root: &Path) -> Result<Index> {
     let st = state(root).join("index");
     let data = std::fs::read(st.join("INDEX")).context("no synced index: run `lang sync` first")?;
-    verify_sig(
-        root,
-        &data,
-        &std::fs::read_to_string(st.join("INDEX.minisig"))?,
-    )?; // re-check what is on disk
-    parse_index(std::str::from_utf8(&data)?)
+    let signatures = st.join("INDEX.signatures");
+    let signature = if signatures.exists() {
+        std::fs::read_to_string(signatures)?
+    } else {
+        std::fs::read_to_string(st.join("INDEX.minisig"))?
+    };
+    verify_sig(root, &data, &signature)?; // re-check what is on disk
+    let idx = parse_index(std::str::from_utf8(&data)?)?;
+    validate_index_freshness(&idx, db::now_unix())?;
+    Ok(idx)
 }
 
 #[derive(Debug, Clone)]
@@ -871,6 +1103,101 @@ pub fn rollback(root: &Path, name: &str) -> Result<()> {
 mod tests {
     use super::*;
 
+    const TEST_PUB_A: &str = "untrusted comment: minisign public key: 3F6A4690CB76A57E\nRWR+pXbLkEZqP2JTyw5+klWQpLNo5mmpt8fNXdU7g6Z7wMw0Ric1WYkq\n";
+    const TEST_PUB_B: &str = "untrusted comment: minisign public key: 8F494FBC236B97E4\nRWTkl2sjvE9Jj1YNGoJGol5dg/38IEBAsEu00PQM4LaOolHrrEYdpGsF\n";
+    const TEST_PUB_C: &str = "untrusted comment: minisign public key: 27EBAE650C47BC2C\nRWQsvEcMZa7rJzmOlNVkO0EcHyFeJaXxXBBNyzpzlLySKlxRVaNXCqMd\n";
+    const TEST_PUB_D: &str = "untrusted comment: minisign public key: 1BB7E11688FD4D4B\nRWRLTf2IFuG3Gw9kSXSQv0deF8DdOBT3l63uQlDzK4R9+A84jXW0dVqq\n";
+    const TEST_SIG_A: &str = "untrusted comment: signature from rsign secret key\nRUR+pXbLkEZqPyQSf4xd9HqWisBXQzyr7S1VbSl7PZareCsUAdIzXMt1xaYYiGeGsZlf7lEfzA3u+gD3MS5lBC06Feytrf7bGA0=\ntrusted comment: timestamp:1791466702\tfile:/tmp/lange-multisig-vectors.uaPYrQ/INDEX\tprehashed\nf2wpnFhLKZfqEOs6QvdntfBZrgJFLPQQRNr3LGbmPGcQeIzl5QS794YsCY3xBY1/f+q84ODzXCqaYgRPY3CUCA==";
+    const TEST_SIG_B: &str = "untrusted comment: signature from rsign secret key\nRUTkl2sjvE9Jj6lIzmgxr76/3OOW0ae7qRyLupueMs1WSXmXSFOGY+NhEfllvHKvKh8Waj+D/BhDL6FWYGPBP+dflAaovSWSiQQ=\ntrusted comment: timestamp:1791466703\tfile:/tmp/lange-multisig-vectors.uaPYrQ/INDEX\tprehashed\nvsmMAVFqqVNgzHoFSc+3avodsKQnuLCDo8Y5C4W4UI4kFAkunqUD5fdoyCiDq5yXgOC72nVBDQU6Vc0TpN+ECw==";
+    const TEST_SIG_C: &str = "untrusted comment: signature from rsign secret key\nRUQsvEcMZa7rJx/9fU8xQgVQSD/MuM50qPfNttcaaf2veS/xjhWApJ14cjdiNBcXaBCZiRowHEjrzi2yYApbxpd4EFMu54RALQ0=\ntrusted comment: timestamp:1791466703\tfile:/tmp/lange-multisig-vectors.uaPYrQ/INDEX\tprehashed\nRS6Ev/GWMFh7sqD839UXAQXMHTIfUtUB4mBUcBRRYo2bSELu06n1ZI40vrVNkCVzGUJsFoYhnd992Gp1/1krDg==";
+    const TEST_SIG_D: &str = "untrusted comment: signature from rsign secret key\nRURLTf2IFuG3G265kxrOM/sdbfu/fwXsgcxsPR9wPy+SWDHjjOpPnQ3pzDuIv5mOC03h5JOwU16kO86SvcQgOznxnTNHhdQoEws=\ntrusted comment: timestamp:1791466703\tfile:/tmp/lange-multisig-vectors.uaPYrQ/INDEX\tprehashed\nfIAK2Uqp4PrLLgYJEkwV7fzEZoG8Ops7TZYcxr3u6GiM3s581IxBPcOwi64J0hsNanFX3hJrS8iACKoWCRH9BA==";
+
+    fn test_rotation_keyring() -> Vec<SigningGroup> {
+        parse_keyring(&format!(
+            "{KEYRING_HEADER}\ngroup old 2\n{TEST_PUB_A}{TEST_PUB_B}group new 2\n{TEST_PUB_C}{TEST_PUB_D}"
+        ))
+        .unwrap()
+    }
+
+    fn signature_bundle(signatures: &[&str]) -> String {
+        let mut text = format!("{MULTISIG_HEADER}\n");
+        for signature in signatures {
+            text.push_str("signature\n");
+            text.push_str(signature);
+            text.push('\n');
+        }
+        text
+    }
+
+    #[test]
+    fn threshold_signatures_and_overlapping_rotation_groups_work() {
+        let groups = test_rotation_keyring();
+        let data = b"signed update test\n";
+        assert!(
+            verify_signatures(&groups, data, &signature_bundle(&[TEST_SIG_A, TEST_SIG_B])).is_ok()
+        );
+        assert!(
+            verify_signatures(&groups, data, &signature_bundle(&[TEST_SIG_C, TEST_SIG_D])).is_ok()
+        );
+        assert!(
+            verify_signatures(&groups, data, &signature_bundle(&[TEST_SIG_A, TEST_SIG_C])).is_err()
+        );
+        assert!(verify_signatures(&groups, data, &signature_bundle(&[TEST_SIG_A])).is_err());
+        assert!(
+            verify_signatures(&groups, data, &signature_bundle(&[TEST_SIG_A, TEST_SIG_A])).is_err()
+        );
+        assert!(verify_signatures(
+            &groups,
+            b"modified update test\n",
+            &signature_bundle(&[TEST_SIG_A, TEST_SIG_B])
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn update_keyring_rejects_bad_thresholds_and_duplicate_keys() {
+        assert!(parse_keyring(&format!("{KEYRING_HEADER}\ngroup bad 2\n{TEST_PUB_A}")).is_err());
+        assert!(parse_keyring(&format!(
+            "{KEYRING_HEADER}\ngroup old 1\n{TEST_PUB_A}group new 1\n{TEST_PUB_A}"
+        ))
+        .is_err());
+    }
+
+    #[test]
+    fn trusted_keyring_migration_uses_legacy_only_when_keyring_is_absent() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "langeos-keyring-test-{}-{}",
+            std::process::id(),
+            nonce
+        ));
+        let config = root.join("etc/lang");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("update.pub"), TEST_PUB_A).unwrap();
+
+        let legacy = trusted_signing_groups(&root).unwrap();
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0].name, "legacy");
+        assert_eq!(legacy[0].threshold, 1);
+
+        // A present but malformed keyring must fail closed; never silently fall back to update.pub.
+        std::fs::write(config.join("update.keys"), "invalid keyring\n").unwrap();
+        assert!(trusted_signing_groups(&root).is_err());
+
+        std::fs::write(
+            config.join("update.keys"),
+            format!("{KEYRING_HEADER}\ngroup old 1\n{TEST_PUB_A}"),
+        )
+        .unwrap();
+        let migrated = trusted_signing_groups(&root).unwrap();
+        assert_eq!(migrated.len(), 1);
+        assert_eq!(migrated[0].name, "old");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn index_roundtrip_and_rejects_unsafe_entries() {
         let text = "serial 7\nexpires 99\npkg demo 1.0 1 x86_64 ".to_string()
@@ -886,6 +1213,18 @@ mod tests {
             "path separators in file names are refused"
         );
         assert!(parse_index("pkg demo 1.0 1 x86_64 nothex 10 f.lang\n").is_err());
+    }
+
+    #[test]
+    fn cached_index_must_have_a_valid_clock_and_not_be_expired() {
+        let idx = Index {
+            serial: 9,
+            expires: MIN_VALID_CLOCK_UNIX + 100,
+            pkgs: vec![],
+        };
+        assert!(validate_index_freshness(&idx, MIN_VALID_CLOCK_UNIX + 1).is_ok());
+        assert!(validate_index_freshness(&idx, MIN_VALID_CLOCK_UNIX).is_err());
+        assert!(validate_index_freshness(&idx, idx.expires).is_err());
     }
 
     fn up(name: &str, sec: bool, held: bool) -> Upgrade {

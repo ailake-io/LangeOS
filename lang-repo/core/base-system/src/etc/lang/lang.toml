@@ -6,5 +6,5 @@
 
 [update]
 # The binary update repository. Set the one you trust, then run: doas lang sync
-# (the index must be signed by the key in /etc/lang/update.pub; see UPDATES.md)
+# (the index must meet the key thresholds in /etc/lang/update.keys; update.pub is legacy fallback)
 # url = "https://updates.example.org/langeos/stable"

@@ -13,12 +13,12 @@ performance e tamanho. O que não está abaixo em "Entra" fica para depois da 1.
 | **Básico de distro** | man pages (mandoc), nano, bash, tzdata, teclados (kbd), htop, curl/rsync/tmux, iproute2/ethtool/pciutils/usbutils/smartmontools, ferramentas de disco | pronto nos manifestos (`basics.toml`) |
 | Login/contas | root bloqueado, sem senha padrão, assistente de primeiro boot, `doas` | pronto |
 | Rede | DHCP com fio, Wi-Fi (`iwd`) no desktop | pronto (Wi-Fi só com radios virtuais) |
-| Segurança | hardening de kernel/sysctl, firewall deny-by-default, SSH só por chave, builds fail-closed em sandbox, índice assinado, `lange-audit` | revisão de segurança em andamento; validar em CI/VM |
-| Atualizações | repositório assinado + pacotes binários + `lang upgrade` (o usuário escolhe; **segurança sempre destacada**) + `lange-update`; ver `UPDATES.md` | cliente pronto e testado; falta hospedar o repositório |
+| Segurança | hardening de kernel/sysctl, firewall deny-by-default, SSH só por chave, builds fail-closed em sandbox, índice assinado, `lange-audit` | CI, auditoria RustSec e cenários Secure Boot/LUKS em QEMU passaram; falta validação de instalação completa e hardware |
+| Atualizações | repositório assinado + pacotes binários + `lang upgrade` (o usuário escolhe; **segurança sempre destacada**) + `lange-update`; ver `UPDATES.md` | cliente, quóruns e rotação com sobreposição testados localmente com chaves descartáveis; falta chave de produção, ensaio de recuperação, hospedagem e validação dos canais |
 | **Cargas de trabalho** | `lange-stack`: dados (PostgreSQL, Valkey…), ciência de dados, IA (CPU nativo, llama.cpp compilado, PyTorch/TF via contêiner glibc), blockchain (Bitcoin, Geth, IPFS), contêineres (Podman/Docker/k3s); ver `STACKS.md` | em teste |
 | Personalização | desktop em texto simples (temas, programas, atalhos), visual próprio LangeOS (verde-azulado escuro) | pronto (VM): temas lange, midnight e paper, painel e launcher verificados |
 | **Criptografia de disco** | `lange-install --encrypt`: raiz em LUKS2 (dm-crypt no kernel), `/boot` separado, initramfs próprio (`lange-mkinitramfs`) | pronto (VM, BIOS): instala, pede a senha no boot, `lange-audit` passa |
-| **Secure Boot** | `lange-stack install secureboot` + `lange-secureboot enable`: suas próprias chaves, **UKI assinada** (kernel + initramfs + linha de comando) iniciada direto pelo firmware, *lockdown* do kernel, ESP somente leitura; `tpm-seal` abre o disco cifrado pelo TPM 2.0; alerta se Secure Boot/chaves mudarem; recusa raiz sem cifra sem `--allow-unencrypted-root` | UKI/TPM implementados; validar operações de recuperação transacional em CI/VM |
+| **Secure Boot** | `lange-stack install secureboot` + `lange-secureboot enable`: suas próprias chaves, **UKI assinada** (kernel + initramfs + linha de comando) iniciada direto pelo firmware, *lockdown* do kernel, ESP somente leitura; `tpm-seal` abre o disco cifrado pelo TPM 2.0; alerta se Secure Boot/chaves mudarem; recusa raiz sem cifra sem `--allow-unencrypted-root` | QEMU/KVM com OVMF e TPM virtual validou raiz cifrada, boot com Secure Boot e alerta após remoção das chaves; testes de instalação/recuperação em CI e hardware seguem pendentes |
 | **Servidor de arquivos** | stacks `samba` (SMB3, assinatura obrigatória, sem convidado) e `nfs` (só NFSv4; precisa do `/etc/services` do sistema) | Samba: pronto (VM); NFS: montou por loopback na VM |
 | **Linguagem Kof** | stack `kof` (compilador no contêiner glibc); programas `--profile freestanding` rodam direto no LangeOS; ver `KOF.md` | pronto (VM) |
 | **Steam (gaming)** | instalada por padrão no perfil gaming (Flatpak do Flathub, runtime com Mesa 32 bits); `lange-gaming-setup` instala no fim da instalação ou no primeiro boot | verificado na VM: instala, aparece no menu e abre até a tela de login; **jogos e GPU real não testados** |
@@ -52,21 +52,19 @@ assinado (ex.: kernel gráfico) para um sistema que começou mínimo.
 
 ## Fechamento da release 1.0
 
-Os itens abaixo impedem uma release estável. Formatação e Clippy são verificados pelo CI; o workflow também
-está configurado para consultar advisories RustSec. A consulta não pôde ser executada nesta máquina por falta
-de acesso à rede. Itens que exigem credenciais, infraestrutura ou hardware estão separados para não serem
-confundidos com validações locais.
+Os itens abaixo impedem uma release estável. Formatação, Clippy, testes do núcleo, consulta RustSec e builds
+independentes foram executados em CI em 2026-10-08. Itens que exigem chave de produção, canais hospedados ou
+hardware físico permanecem separados das validações em repositório e VM.
 
 Os tamanhos acima foram lidos dos artefatos locais existentes; eles não foram reconstruídos durante esta rodada.
-O boot em TCG confirma inicialização em BIOS/UEFI, mas não mede a meta de performance em KVM.
-O teste instalado usou a edição `base` porque não há rede; nela o `lange-audit` avisa que nftables não está
-instalado e, por isso, não verifica a política do firewall. A edição `server` inclui nftables, mas não foi
-possível testá-la sem baixar os pacotes.
+Os boots instalados BIOS/UEFI ainda não medem a meta de performance de boot. A edição `server` e a política
+de firewall dela precisam de uma validação instalada separada.
 
-Retentativa nesta máquina em 2026-10-07: `cargo audit` continuou sem acesso ao repositório RustSec; o GitHub
-CLI não autenticou e a API não respondeu, então os workflows remotos não puderam ser disparados. `/dev/kvm`
-continua ausente. A instalação e o boot BIOS/UEFI passaram em TCG; QEMU não conectou ao `swtpm` porque o
-sandbox recusou o socket Unix. O host expõe GPUs Intel e AMD, mas isso não valida drivers do LangeOS em hardware.
+Validação em 2026-10-08: `cargo audit` passou sem advisories nas 129 dependências; as Actions de CI e
+reprodutibilidade passaram, incluindo comparação dos manifests entre dois workers. Os cenários QEMU/KVM de
+Secure Boot validaram raiz LUKS, boot aprovado pelo `lange-audit` e alerta após remoção das chaves. O cliente
+de atualizações e `contrib/publish.sh` passaram testes locais `file://` com chave descartável; a atualização
+local também encontrou e corrigiu a aceitação de índice expirado em cache. Nenhum canal real foi publicado.
 
 ### Executável neste repositório/CI
 
@@ -76,16 +74,18 @@ sandbox recusou o socket Unix. O host expõe GPUs Intel e AMD, mas isso não val
 - [x] Instalar a edição `base` em disco qcow2 descartável por BIOS; iniciar o sistema instalado por BIOS e UEFI/OVMF e executar `lange-audit` nos dois boots.
 - [x] Testar que uma falha tardia no filesystem durante a instalação de arquivos restaura os arquivos já substituídos.
 - [x] Preparar workflow de push nesta branch, manual/de release para comparar manifests de builds feitos em workers independentes.
+- [x] Comparar manifests de builds independentes em CI; ambos os workers e o comparador passaram.
+- [x] Testar cliente/publicador local com chaves descartáveis: quórum antigo e novo, rejeição de assinatura abaixo do limiar, compatibilidade da assinatura legada, anti-rollback e índice expirado.
 - [ ] Executar `lange-audit` e instalação/atualização/rollback em VMs BIOS e UEFI no CI.
-- [ ] Comparar artefatos reprodutíveis entre workers independentes e guardar toolchain/entradas do build.
+- [ ] Guardar a versão exata da toolchain e as entradas completas junto dos artefatos reprodutíveis.
 - [ ] Medir e impor limites de tamanho da ISO desktop, tempo de boot, RAM ociosa e duração de instalação.
 - [ ] Testar falhas de atualização por interrupção, disco cheio e reinício, além da recuperação de Secure Boot/LUKS.
 
 ### Depende de ambiente externo
 
-- [ ] Criar e proteger a chave de release offline; publicar chave pública e ensaiar rotação/recuperação.
+- [ ] Criar e proteger as chaves de release offline (recomendado 2-de-3); publicar o keyring e ensaiar rotação/recuperação com custodiante(s) reais.
 - [ ] Hospedar os canais `develop` e `stable`; testar publicação, promoção e expiração do índice com relógio incorreto.
-- [ ] Disponibilizar runners/VMs com namespaces, cgroups e firmware UEFI/TPM para testes integrados.
+- [ ] Integrar execução de VMs BIOS/UEFI/TPM nos workflows do CI para instalação, atualização e recuperação.
 - [ ] Validar instalação, Wi-Fi, áudio, GPU, suspensão e recuperação em hardware físico representativo.
 - [ ] Medir desempenho gráfico/jogos e validar os ajustes térmicos e de energia em máquinas reais.
 
