@@ -1,0 +1,112 @@
+#!/bin/sh
+# Exercise the real publisher and CLI against a disposable local TUF repository.
+set -eu
+umask 077
+cd "$(dirname "$0")/../.."
+LANG_BIN=${LANG_BIN:-"$PWD/lang/target/debug/lang"}
+TUFTOOL_BIN=${TUFTOOL_BIN:-tuftool}
+export LANG_BIN TUFTOOL_BIN
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+publisher=$PWD/contrib/publish-tuf.sh
+root=$work/root.json
+"$TUFTOOL_BIN" root init "$root"
+for role in root targets snapshot timestamp; do
+    "$TUFTOOL_BIN" root gen-rsa-key --role "$role" "$root" "$work/$role.key"
+    "$TUFTOOL_BIN" root set-threshold "$root" "$role" 1
+done
+cp "$root" "$work/expired-root.json"
+"$TUFTOOL_BIN" root expire "$work/expired-root.json" '2020-01-01T00:00:00Z'
+"$TUFTOOL_BIN" root sign --key "$work/root.key" "$work/expired-root.json"
+"$TUFTOOL_BIN" root expire "$root" 'in 7 days'
+"$TUFTOOL_BIN" root sign --key "$work/root.key" "$root"
+
+fixture() {
+    dir=$1 version=$2
+    mkdir -p "$dir/var/db/lang/demo" "$dir/usr/bin"
+    printf '%s\n' "$version" > "$dir/usr/bin/demo"
+    digest=$(sha256sum "$dir/usr/bin/demo" | cut -d' ' -f1)
+    printf 'd /usr\nd /usr/bin\nf %s /usr/bin/demo\n' "$digest" > "$dir/var/db/lang/demo/files"
+    cat > "$dir/var/db/lang/demo/meta" <<META
+name = "demo"
+version = "$version"
+release = 1
+installed_at = 0
+features = []
+dependencies = []
+reason = "explicit"
+META
+}
+publish() {
+    "$publisher" "$1" "$2" "$3" --root "$root" --key "$work/targets.key" \
+        --key "$work/snapshot.key" --key "$work/timestamp.key" --security demo
+}
+client=$work/client
+fixture "$client" 1.0
+fixture "$work/build" 2.0
+mkdir -p "$client/etc/lang"
+cp "$root" "$client/etc/lang/update.root.json"
+printf '[update]\nprotocol = "tuf"\nurl = "file://%s/repo"\n' "$work" > "$client/etc/lang/lang.toml"
+publish "$work/build" "$work/repo" 1
+cp "$work/expired-root.json" "$client/etc/lang/update.root.json"
+if "$LANG_BIN" --root "$client" sync > "$work/error" 2>&1; then
+    echo 'TUF accepted an expired root' >&2
+    exit 1
+fi
+cat "$work/error"
+rg -qi 'root metadata is expired' "$work/error"
+cp "$root" "$client/etc/lang/update.root.json"
+"$LANG_BIN" --root "$client" sync
+target=$(find "$work/repo/targets" -maxdepth 1 -type f -print -quit)
+cp "$target" "$work/good"
+printf X | dd of="$target" bs=1 conv=notrunc 2>/dev/null
+if "$LANG_BIN" --root "$client" upgrade --security > "$work/error" 2>&1; then
+    echo 'TUF accepted a modified package' >&2
+    exit 1
+fi
+cat "$work/error"
+rg -qi 'hash mismatch' "$work/error"
+test "$(cat "$client/usr/bin/demo")" = 1.0
+cp "$work/good" "$target"
+mv "$work/repo/metadata" "$work/offline-metadata"
+"$LANG_BIN" --root "$client" upgrade --security
+test "$(cat "$client/usr/bin/demo")" = 2.0
+mv "$work/offline-metadata" "$work/repo/metadata"
+
+old_root=$root
+root=$work/rotated.json
+"$TUFTOOL_BIN" root init --version 2 "$root"
+"$TUFTOOL_BIN" root gen-rsa-key --role root "$root" "$work/new-root.key"
+"$TUFTOOL_BIN" root set-threshold "$root" root 1
+for role in targets snapshot timestamp; do
+    "$TUFTOOL_BIN" root add-key --role "$role" --key "$work/$role.key" "$root"
+    "$TUFTOOL_BIN" root set-threshold "$root" "$role" 1
+done
+"$TUFTOOL_BIN" root expire "$root" 'in 7 days'
+"$TUFTOOL_BIN" root sign --key "$work/new-root.key" "$root"
+cp "$root" "$work/new-only.json"
+"$TUFTOOL_BIN" root sign --cross-sign "$old_root" --key "$work/root.key" "$root"
+fixture "$work/build" 3.0
+publish "$work/build" "$work/next" 2
+mv "$work/repo" "$work/old"
+mv "$work/next" "$work/repo"
+cp "$old_root" "$work/repo/metadata/1.root.json"
+cp "$work/new-only.json" "$work/repo/metadata/2.root.json"
+if "$LANG_BIN" --root "$client" sync > "$work/error" 2>&1; then
+    echo 'TUF accepted a new root without authorization from the old root' >&2
+    exit 1
+fi
+cat "$work/error"
+rg -qi 'signature|verify.*root' "$work/error"
+cp "$root" "$work/repo/metadata/2.root.json"
+"$LANG_BIN" --root "$client" sync
+"$LANG_BIN" --root "$client" upgrade --security
+test "$(cat "$client/usr/bin/demo")" = 3.0
+cp "$work/old/metadata/timestamp.json" "$work/repo/metadata/timestamp.json"
+if "$LANG_BIN" --root "$client" sync > "$work/error" 2>&1; then
+    echo 'TUF accepted an older timestamp' >&2
+    exit 1
+fi
+cat "$work/error"
+rg -qi 'rollback|older|lower|previously fetched version' "$work/error"

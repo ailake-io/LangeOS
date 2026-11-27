@@ -37,6 +37,23 @@ jobs:
       - name: Test Rust code and reproducible core packages
         run: ./ci.sh
 
+  tuf-updates:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ripgrep
+          cargo install tuftool --version 0.17.0 --locked
+      - name: Test signed updates with a local repository
+        run: |
+          cargo build --locked --manifest-path lang/Cargo.toml
+          contrib/vmtest/test-tuf.sh
+
   dependency-audit:
     runs-on: ubuntu-22.04
     timeout-minutes: 15

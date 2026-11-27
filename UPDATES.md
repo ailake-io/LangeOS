@@ -48,6 +48,10 @@ delegações não estão implementadas. Para montar um repositório local, use
 O comando requer `lang`, `tuftool` e chaves privadas de targets/snapshot/timestamp. Mantenha a raiz e as
 chaves de produção fora do checkout, CI comum e servidor de hospedagem.
 
+Para repetir o teste de integração do CI, compile `lang` com
+`cargo build --locked --manifest-path lang/Cargo.toml` e execute `contrib/vmtest/test-tuf.sh`
+com `tuftool` 0.17.0 no PATH. O teste usa chaves descartáveis e um repositório local.
+
 ### Rotação e recuperação do keyring
 
 1. Em cada dispositivo offline, gere uma chave minisign criptografada (sem `--passwordless`), com
