@@ -38,6 +38,9 @@ else
     [ -n "$KEEP" ] && echo "roots mantidos em $W"
     exit 1
 fi
-if [ -n "$IMAGES" ]; then
+if [ -n "${ISO_DIR:-}" ]; then
+    contrib/vmtest/check-iso-size.sh "$ISO_DIR"
+fi
+if [ -n "${IMAGES:-}" ]; then
     for t in docker wsl qcow2; do "$L" --root "${IMAGES_ROOT:?defina IMAGES_ROOT}" --repo lang-repo/core image build --target $t --out "$W/$t.out"; done
 fi

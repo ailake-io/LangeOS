@@ -52,9 +52,18 @@ mount -o remount,bind,ro /run/lang-root
 mount -o remount,bind,ro /proc 2>/dev/null || true
 mount -t tmpfs -o nosuid,nodev,noexec,mode=1777,size=512M tmpfs /tmp
 mount -t tmpfs -o nosuid,nodev,noexec,mode=1777,size=512M tmpfs /var/tmp
-while read -r _ _ _ _ mp _; do
-    case "$mp" in /run/lang-build|/tmp|/var/tmp|/run|/proc*) continue;; esac
-    mount -o remount,bind,ro "$mp" 2>/dev/null || true
+# The new tmpfs mounts cover any inherited descendants of these paths.
+while read -r _ _ _ _ mp opts _; do
+    case "$mp" in /tmp|/tmp/*|/var/tmp|/var/tmp/*|/run|/run/*) continue;; esac
+    case ",$opts," in *,rw,*) ;; *) continue;; esac
+    mount -o remount,bind,ro "$(printf '%b' "$mp")" 2>/dev/null || true
+done < /proc/self/mountinfo
+# Verify effective flags before running the recipe.
+while read -r _ _ _ _ mp opts _; do
+    case "$mp" in /tmp|/tmp/*|/var/tmp|/var/tmp/*|/run|/run/*) continue;; esac
+    case ",$opts," in
+        *,rw,*) printf 'build sandbox: writable mount remains at %s\n' "$mp" >&2; exit 1 ;;
+    esac
 done < /proc/self/mountinfo
 cd "/run/lang-build/$work"
 ulimit -c 0
@@ -132,6 +141,10 @@ mod tests {
     #[test]
     fn jail_allows_only_the_build_dir_and_has_no_network() {
         if !available() {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "build namespaces are required in CI"
+            );
             eprintln!("user namespaces unavailable: skipping");
             return;
         }
@@ -173,6 +186,10 @@ mod tests {
     #[test]
     fn jail_hides_host_tmp_and_foreign_submounts() {
         if !available() {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "build namespaces are required in CI"
+            );
             eprintln!("user namespaces unavailable: skipping");
             return;
         }

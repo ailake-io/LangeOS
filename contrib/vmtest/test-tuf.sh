@@ -7,7 +7,14 @@ LANG_BIN=${LANG_BIN:-"$PWD/lang/target/debug/lang"}
 TUFTOOL_BIN=${TUFTOOL_BIN:-tuftool}
 export LANG_BIN TUFTOOL_BIN
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+mounted=
+cleanup() {
+    if [ -n "$mounted" ]; then
+        sudo -n umount "$mounted" || return 1
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 publisher=$PWD/contrib/publish-tuf.sh
 root=$work/root.json
@@ -70,6 +77,31 @@ rg -qi 'hash mismatch' "$work/error"
 test "$(cat "$client/usr/bin/demo")" = 1.0
 cp "$work/good" "$target"
 mv "$work/repo/metadata" "$work/offline-metadata"
+if [ "${TEST_FULL_FILESYSTEM:-0}" = 1 ]; then
+    # Keep downloads, staging and the database on the normal filesystem.
+    # Exhaust only the filesystem that receives the installed binary.
+    bin=$client/usr/bin
+    cp "$bin/demo" "$work/installed-demo"
+    cp "$client/var/db/lang/demo/meta" "$work/installed-meta"
+    sudo -n mount -t tmpfs -o "size=1m,uid=$(id -u),gid=$(id -g),mode=0755,nodev,nosuid" tmpfs "$bin"
+    mounted=$bin
+    cp "$work/installed-demo" "$bin/demo"
+    if LC_ALL=C dd if=/dev/zero of="$bin/filler" bs=4096 count=512 > "$work/error" 2>&1; then
+        echo 'failed to exhaust the test filesystem' >&2
+        exit 1
+    fi
+    rg -q 'No space left on device' "$work/error"
+    if LC_ALL=C "$LANG_BIN" --root "$client" upgrade --security > "$work/error" 2>&1; then
+        echo 'update succeeded on a full installation filesystem' >&2
+        exit 1
+    fi
+    cat "$work/error"
+    rg -q 'No space left on device' "$work/error"
+    cmp "$work/installed-demo" "$bin/demo"
+    cmp "$work/installed-meta" "$client/var/db/lang/demo/meta"
+    test -z "$(find "$bin" -maxdepth 1 -name '.*lang-tmp' -print -quit)"
+    rm "$bin/filler"
+fi
 "$LANG_BIN" --root "$client" upgrade --security
 test "$(cat "$client/usr/bin/demo")" = 2.0
 mv "$work/offline-metadata" "$work/repo/metadata"

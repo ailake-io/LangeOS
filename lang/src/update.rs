@@ -1157,6 +1157,15 @@ pub fn get(root: &Path, names: &[String]) -> Result<()> {
 /// Install a verified `.lang` over the installed version (or fresh): keeps edited /etc files, stores a
 /// rollback copy, replaces files atomically and removes the ones the new version no longer ships.
 pub fn install_package(root: &Path, pkgfile: &Path, expect: Option<&Upgrade>) -> Result<()> {
+    install_package_checked(root, pkgfile, expect, None)
+}
+
+fn install_package_checked(
+    root: &Path,
+    pkgfile: &Path,
+    expect: Option<&Upgrade>,
+    rollback_name: Option<&str>,
+) -> Result<()> {
     let stage = tmpdir(root, "upgrade-stage")?;
     let up = binpkg::unpack(pkgfile, &stage)?;
     ensure!(
@@ -1174,6 +1183,12 @@ pub fn install_package(root: &Path, pkgfile: &Path, expect: Option<&Upgrade>) ->
         );
     }
     let name = up.meta.name.clone();
+    if let Some(expected) = rollback_name {
+        ensure!(
+            name == expected,
+            "rollback copy belongs to '{name}', not '{expected}'"
+        );
+    }
     for d in &up.meta.dependencies {
         ensure!(
             db::get(root, d)?.is_some(),
@@ -1227,15 +1242,16 @@ pub fn install_package(root: &Path, pkgfile: &Path, expect: Option<&Upgrade>) ->
                 .create(&rb)?;
             std::fs::set_permissions(&rb, std::fs::Permissions::from_mode(0o700))?;
         }
-        for e in std::fs::read_dir(&rb).into_iter().flatten().flatten() {
-            if e.file_name()
-                .to_string_lossy()
-                .starts_with(&format!("{name}-"))
-            {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-        binpkg::pack(root, &name, &rb)?;
+        ensure_safe_rollback_name(&name)?;
+        let package_dir = rb.join(&name);
+        crate::ensure_parent_within_root(
+            root,
+            package_dir.join("current.lang").strip_prefix(root)?,
+        )?;
+        let pending = binpkg::pack(root, &name, &package_dir)?;
+        std::fs::rename(pending, package_dir.join("current.lang"))?;
+        std::fs::File::open(&package_dir)?.sync_all()?;
+        std::fs::File::open(&rb)?.sync_all()?;
     }
 
     let new_files = crate::install_staging(root, &stage, Some(&name))?;
@@ -1308,6 +1324,7 @@ pub fn install_package(root: &Path, pkgfile: &Path, expect: Option<&Upgrade>) ->
 
 /// Reinstall the copy saved before the last upgrade of `name`.
 pub fn rollback(root: &Path, name: &str) -> Result<()> {
+    ensure_safe_rollback_name(name)?;
     let rb = state(root).join("rollback");
     let mut found: Vec<PathBuf> = std::fs::read_dir(&rb)
         .into_iter()
@@ -1324,9 +1341,14 @@ pub fn rollback(root: &Path, name: &str) -> Result<()> {
         })
         .collect();
     found.sort();
-    let f = found
-        .pop()
-        .with_context(|| format!("no rollback copy of '{name}'"))?;
+    let current = rb.join(name).join("current.lang");
+    let f = if current.is_file() {
+        current
+    } else {
+        found
+            .pop()
+            .with_context(|| format!("no rollback copy of '{name}'"))?
+    };
     println!(
         "rolling {name} back to {}",
         f.file_name().unwrap().to_string_lossy()
@@ -1334,8 +1356,21 @@ pub fn rollback(root: &Path, name: &str) -> Result<()> {
     // the rollback copy is the current copy's predecessor: keep it as is while installing
     let keep = tmpdir(root, "rollback-copy")?.join(f.file_name().unwrap());
     std::fs::copy(&f, &keep)?;
-    install_package(root, &keep, None)?;
+    let result = install_package_checked(root, &keep, None, Some(name));
     let _ = std::fs::remove_dir_all(keep.parent().unwrap());
+    result
+}
+
+fn ensure_safe_rollback_name(name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty()
+            && name != "."
+            && name != ".."
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+_.-".contains(&b)),
+        "invalid rollback package name"
+    );
     Ok(())
 }
 
@@ -1657,6 +1692,15 @@ mod tests {
         );
         assert_eq!(db::get(&root, "demo").unwrap().unwrap().meta.version, "2.0");
         assert!(plan_from(&root, &idx).unwrap().is_empty(), "now up to date");
+
+        let backup = state(&root).join("rollback/demo/current.lang");
+        let original_backup = fetch::sha256_file(&backup).unwrap();
+        let binary = root.join("usr/bin/demo");
+        let saved_binary = root.join("usr/bin/demo.saved");
+        std::fs::rename(&binary, &saved_binary).unwrap();
+        assert!(install_package(&root, &pkgfile, None).is_err());
+        assert_eq!(fetch::sha256_file(&backup).unwrap(), original_backup);
+        std::fs::rename(&saved_binary, &binary).unwrap();
 
         rollback(&root, "demo").unwrap();
         assert_eq!(

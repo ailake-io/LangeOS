@@ -179,34 +179,52 @@ pub fn pack(root: &Path, name: &str, out_dir: &Path) -> Result<PathBuf> {
 
     std::fs::create_dir_all(out_dir)?;
     let out = out_dir.join(file_name(&meta));
-    // exclusive, non-following temporary file beside the output (unique name), renamed when complete
-    let tmp = out_dir.join(format!(".{}.{}.tmp", file_name(&meta), std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    let f = std::fs::OpenOptions::new()
+    write_package_atomically(&out, |file| {
+        let enc = zstd::stream::write::Encoder::new(file, 12)?;
+        let mut b = tar::Builder::new(enc);
+        text_entry(&mut b, ".LANG/meta.toml", &toml::to_string_pretty(&meta)?)?;
+        text_entry(&mut b, ".LANG/recipe.toml", &recipe_text)?;
+        text_entry(&mut b, ".LANG/manifest", &manifest_text(&files))?;
+        for f in &files {
+            let rel = f.path.trim_start_matches('/');
+            let relative = Path::new(rel);
+            crate::ensure_parent_within_root(root, relative)?;
+            let disk = root.join(relative);
+            let md =
+                std::fs::symlink_metadata(&disk).with_context(|| format!("missing {}", f.path))?;
+            let mut h = header(&md);
+            match &f.kind {
+                FileKind::Dir => b.append_data(&mut h, rel, std::io::empty())?,
+                FileKind::File { .. } => b.append_data(&mut h, rel, std::fs::File::open(&disk)?)?,
+                FileKind::Symlink { target } => b.append_link(&mut h, rel, target)?,
+            }
+        }
+        b.into_inner()?.finish()?.sync_all()?;
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+fn write_package_atomically(
+    out: &Path,
+    write_package: impl FnOnce(std::fs::File) -> Result<()>,
+) -> Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let tmp = out.with_extension(format!(
+        "lang.{}.{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&tmp)?;
-    let enc = zstd::stream::write::Encoder::new(f, 12)?.auto_finish();
-    let mut b = tar::Builder::new(enc);
-    text_entry(&mut b, ".LANG/meta.toml", &toml::to_string_pretty(&meta)?)?;
-    text_entry(&mut b, ".LANG/recipe.toml", &recipe_text)?;
-    text_entry(&mut b, ".LANG/manifest", &manifest_text(&files))?;
-    for f in &files {
-        let rel = f.path.trim_start_matches('/');
-        let relative = Path::new(rel);
-        crate::ensure_parent_within_root(root, relative)?;
-        let disk = root.join(relative);
-        let md = std::fs::symlink_metadata(&disk).with_context(|| format!("missing {}", f.path))?;
-        let mut h = header(&md);
-        match &f.kind {
-            FileKind::Dir => b.append_data(&mut h, rel, std::io::empty())?,
-            FileKind::File { .. } => b.append_data(&mut h, rel, std::fs::File::open(&disk)?)?,
-            FileKind::Symlink { target } => b.append_link(&mut h, rel, target)?,
-        }
+    let result = write_package(file).and_then(|()| Ok(std::fs::rename(&tmp, out)?));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    b.into_inner()?;
-    std::fs::rename(&tmp, &out)?;
-    Ok(out)
+    result
 }
 
 fn safe(path: &Path) -> bool {
@@ -391,6 +409,30 @@ pub(crate) mod tests {
         };
         db::record_install(&root, &recipe, &meta, &files).unwrap();
         root
+    }
+
+    #[test]
+    fn failed_package_write_preserves_previous_output_and_removes_partial_file() {
+        use std::io::Write;
+        let dir = tmp("package-write-failure");
+        let out = dir.join("demo.lang");
+        std::fs::write(&out, b"previous package").unwrap();
+
+        let error = write_package_atomically(&out, |mut file| {
+            file.write_all(b"partial package")?;
+            // Linux /dev/full returns ENOSPC without filling the host disk.
+            std::fs::File::options()
+                .write(true)
+                .open("/dev/full")?
+                .write_all(b"remaining bytes")?;
+            Ok(())
+        })
+        .unwrap_err();
+        let io = error.downcast_ref::<std::io::Error>().unwrap();
+        assert_eq!(io.kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(std::fs::read(&out).unwrap(), b"previous package");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

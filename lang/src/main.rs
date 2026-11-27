@@ -452,6 +452,7 @@ pub(crate) fn install_staging(
         }
     }
     let result = install_staging_inner(root, staging, &items);
+    let mut restore_failures = Vec::new();
     if result.is_err() {
         for (dest, prior) in snapshots.iter().rev() {
             match prior {
@@ -480,11 +481,21 @@ pub(crate) fn install_staging(
                         Ok(())
                     })();
                     if let Err(e) = restored {
-                        eprintln!("lang: rollback could not restore {}: {e}", dest.display());
+                        let _ = std::fs::remove_file(&tmp);
+                        restore_failures.push(format!("{}: {e}", dest.display()));
                     }
                 }
             }
         }
+    }
+    if !restore_failures.is_empty() {
+        return result.with_context(|| {
+            format!(
+                "rollback could not restore {}; recovery files kept in {}",
+                restore_failures.join(", "),
+                backup_dir.display()
+            )
+        });
     }
     let _ = std::fs::remove_dir_all(&backup_dir);
     result
@@ -539,6 +550,11 @@ enum Snapshot {
     Directory,
     File(PathBuf),
     Symlink(PathBuf),
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static FAIL_INSTALL_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn install_staging_inner(
@@ -597,7 +613,7 @@ fn install_staging_inner(
                 std::process::id()
             ));
             let _ = std::fs::remove_file(&tmp);
-            {
+            let copied = (|| -> Result<()> {
                 use std::os::unix::fs::OpenOptionsExt;
                 let mut out = std::fs::OpenOptions::new()
                     .write(true)
@@ -607,10 +623,24 @@ fn install_staging_inner(
                     .with_context(|| format!("create {}", tmp.display()))?;
                 std::io::copy(&mut std::fs::File::open(&src)?, &mut out)
                     .with_context(|| format!("copy {} -> {}", src.display(), tmp.display()))?;
+                #[cfg(test)]
+                if FAIL_INSTALL_COPY.replace(false) {
+                    use std::io::Write;
+                    std::fs::File::options()
+                        .write(true)
+                        .open("/dev/full")?
+                        .write_all(b"test disk-full error")?;
+                }
+                // Reapply source mode after writing, including setuid/setgid bits.
+                std::fs::set_permissions(&tmp, std::fs::metadata(&src)?.permissions())?;
+                std::fs::rename(&tmp, &dest)
+                    .with_context(|| format!("install {}", dest.display()))?;
+                Ok(())
+            })();
+            if let Err(error) = copied {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(error);
             }
-            // the write cleared setuid/setgid and 0600 is not the final mode: reapply the source mode
-            std::fs::set_permissions(&tmp, std::fs::metadata(&src)?.permissions())?;
-            std::fs::rename(&tmp, &dest).with_context(|| format!("install {}", dest.display()))?;
             files.push(db::FileEntry {
                 path: format!("/{}", rel.to_string_lossy()),
                 kind: db::FileKind::File {
@@ -945,6 +975,28 @@ mod install_tests {
             "user data"
         );
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn install_removes_partial_output_after_enospc() {
+        let root = binpkg::tests::demo_root("txn-enospc", "1.0");
+        let stage = binpkg::private_tmp_dir("lang-enospc-stage").unwrap();
+        std::fs::create_dir_all(stage.join("usr/bin")).unwrap();
+        std::fs::write(stage.join("usr/bin/demo"), "binary 2.0").unwrap();
+        FAIL_INSTALL_COPY.set(true);
+        let err = install_staging(&root, &stage, Some("demo")).unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::StorageFull
+        );
+        assert_eq!(
+            std::fs::read(root.join("usr/bin/demo")).unwrap(),
+            b"binary 1.0"
+        );
+        assert_eq!(std::fs::read_dir(root.join("usr/bin")).unwrap().count(), 2);
+        assert_eq!(db::get(&root, "demo").unwrap().unwrap().meta.version, "1.0");
+        std::fs::remove_dir_all(stage).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

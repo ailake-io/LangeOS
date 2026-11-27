@@ -13,14 +13,18 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  RUSTUP_TOOLCHAIN: 1.97.1
+
 jobs:
   core:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
       - name: Install build prerequisites
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake bison flex python3 meson ninja-build pkg-config bc libelf-dev zlib1g-dev libssl-dev
       - name: Require build namespaces
@@ -42,14 +46,17 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
       - name: Install test prerequisites
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ripgrep
           cargo install tuftool --version 0.17.0 --locked
       - name: Test signed updates with a local repository
+        env:
+          TEST_FULL_FILESYSTEM: '1'
         run: |
           cargo build --locked --manifest-path lang/Cargo.toml
           contrib/vmtest/test-tuf.sh
@@ -58,8 +65,9 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
       - name: Check Rust dependencies against RustSec advisories

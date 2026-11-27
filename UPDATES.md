@@ -51,6 +51,10 @@ chaves de produção fora do checkout, CI comum e servidor de hospedagem.
 Para repetir o teste de integração do CI, compile `lang` com
 `cargo build --locked --manifest-path lang/Cargo.toml` e execute `contrib/vmtest/test-tuf.sh`
 com `tuftool` 0.17.0 no PATH. O teste usa chaves descartáveis e um repositório local.
+Com `TEST_FULL_FILESYSTEM=1`, o teste usa `sudo -n` para montar e desmontar um tmpfs
+descartável de 1 MiB no destino de instalação. Ele enche esse volume, verifica a recusa
+da atualização e confirma que ela funciona depois de liberar espaço. O CI habilita
+esse cenário.
 
 ### Rotação e recuperação do keyring
 

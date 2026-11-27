@@ -72,6 +72,19 @@ O lockfile foi atualizado em 2026-11-27 e o RustSec passou com 240 dependências
 agenda a auditoria semanal e verifica que o snapshot empacotado de `lang` corresponde ao código atual.
 As métricas das imagens acima ainda precisam ser refeitas com esse snapshot.
 
+O CI fixa o Rust em 1.97.1 e referencia as ações por SHA. Cada worker de reprodutibilidade
+anexa um inventário com commit, hash do lockfile, versões do Rust/Cargo, kernel e pacotes do host.
+Para validar os limites de tamanho em artefatos já construídos, execute
+`contrib/vmtest/check-iso-size.sh DIRETÓRIO` ou informe `ISO_DIR` ao `ci.sh`.
+
+O teste de atualização agora simula falha na criação de uma nova cópia de rollback e
+confirma que a cópia anterior permanece íntegra e pode ser restaurada. O empacotamento
+também testa a propagação de `ENOSPC` usando `/dev/full`, a preservação da saída anterior
+e a remoção do arquivo parcial. A fase de instalação dos arquivos também simula
+`ENOSPC` antes da substituição de um binário e verifica que a versão anterior e o
+banco de pacotes permanecem intactos. Ainda falta validar uma atualização completa
+em filesystem cheio e testar interrupção e reinício durante a instalação.
+
 - [x] Verificar formatação Rust e Clippy em cada push e pull request.
 - [x] Configurar consulta de advisories RustSec do `Cargo.lock` em CI.
 - [x] Testar em QEMU TCG o boot da ISO server por BIOS e UEFI até o assistente de primeiro uso.
