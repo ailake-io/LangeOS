@@ -77,6 +77,52 @@ rg -qi 'hash mismatch' "$work/error"
 test "$(cat "$client/usr/bin/demo")" = 1.0
 cp "$work/good" "$target"
 mv "$work/repo/metadata" "$work/offline-metadata"
+cp "$client/var/db/lang/demo/meta" "$work/pre-interruption-meta"
+# Serve one byte and leave the stream open. This holds the real client in its
+# download phase without a timing race or a network service.
+python3 - "$LANG_BIN" "$client" "$target" "$work/good" <<'PY'
+import errno
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+lang, client, target, good = sys.argv[1:]
+target = Path(target)
+target.unlink()
+os.mkfifo(target)
+try:
+    with subprocess.Popen([lang, "--root", client, "upgrade", "--security"]) as process:
+        writer = None
+        try:
+            deadline = time.monotonic() + 15
+            while writer is None:
+                try:
+                    writer = os.open(target, os.O_WRONLY | os.O_NONBLOCK)
+                except OSError as error:
+                    if error.errno != errno.ENXIO:
+                        raise
+                    if process.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError("client did not open the download stream") from error
+                    time.sleep(0.05)
+            with open(good, "rb") as package:
+                os.write(writer, package.read(1))
+            process.kill()
+            if process.wait(timeout=10) != -9:
+                raise RuntimeError("client did not terminate during download")
+        finally:
+            if writer is not None:
+                os.close(writer)
+            if process.poll() is None:
+                process.kill()
+finally:
+    target.unlink()
+    shutil.copyfile(good, target)
+PY
+test "$(cat "$client/usr/bin/demo")" = 1.0
+cmp "$work/pre-interruption-meta" "$client/var/db/lang/demo/meta"
 if [ "${TEST_FULL_FILESYSTEM:-0}" = 1 ]; then
     # Keep downloads, staging and the database on the normal filesystem.
     # Exhaust only the filesystem that receives the installed binary.

@@ -82,8 +82,10 @@ confirma que a cópia anterior permanece íntegra e pode ser restaurada. O empac
 também testa a propagação de `ENOSPC` usando `/dev/full`, a preservação da saída anterior
 e a remoção do arquivo parcial. A fase de instalação dos arquivos também simula
 `ENOSPC` antes da substituição de um binário e verifica que a versão anterior e o
-banco de pacotes permanecem intactos. Ainda falta validar uma atualização completa
-em filesystem cheio e testar interrupção e reinício durante a instalação.
+banco de pacotes permanecem intactos. O teste TUF também encerra o cliente durante
+o download e comprova que uma nova execução conclui a atualização. Ainda falta
+executar o cenário de filesystem cheio no CI e testar interrupção e reinício na
+fase que substitui os arquivos instalados.
 
 - [x] Verificar formatação Rust e Clippy em cada push e pull request.
 - [x] Configurar consulta de advisories RustSec do `Cargo.lock` em CI.
