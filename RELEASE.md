@@ -68,6 +68,10 @@ local também encontrou e corrigiu a aceitação de índice expirado em cache. N
 
 ### Executável neste repositório/CI
 
+O lockfile foi atualizado em 2026-11-27 e o RustSec passou com 240 dependências. O workflow também
+agenda a auditoria semanal e verifica que o snapshot empacotado de `lang` corresponde ao código atual.
+As métricas das imagens acima ainda precisam ser refeitas com esse snapshot.
+
 - [x] Verificar formatação Rust e Clippy em cada push e pull request.
 - [x] Configurar consulta de advisories RustSec do `Cargo.lock` em CI.
 - [x] Testar em QEMU TCG o boot da ISO server por BIOS e UEFI até o assistente de primeiro uso.

@@ -13,7 +13,7 @@ case "${PKGS:-}" in
     '') PKGS="linux-headers musl m4 make zlib bsd-compat-headers ca-certificates libcap busybox doas hello world-greeter xz-greeter" ;;
 esac
 W=$(mktemp -d /tmp/lang-ci-XXXXXX); [ -n "$KEEP" ] || trap 'rm -rf "$W"' EXIT
-(cd lang && cargo test -q && cargo build -q)
+(cd lang && cargo test --locked -q && cargo build --locked -q)
 find lang-repo -type f -name '*.sh' -exec sh -n {} +
 for f in lang-repo/core/base-system/src/usr/sbin/lange-* lang-repo/core/base-system/src/usr/libexec/lange-* lang-repo/core/base-system/src/etc/init.d/lange-*; do
     [ -f "$f" ] && sh -n "$f"

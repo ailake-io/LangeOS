@@ -134,6 +134,10 @@ explícita (nova release do LangeOS), não uma atualização silenciosa.
   último. Configure o índice e as assinaturas para revalidação a cada acesso (TTL mínimo zero no CDN), pois
   cache inconsistente causa falha fechada. Pacotes com hash/tamanho assinados podem ter cache longo. Mantenha
   pacotes antigos enquanto índices ativos ou clientes que ainda possam usar rollback dependerem deles.
+- Hospedar (TUF): envie os targets imutáveis e a cadeia de raízes versionadas, depois os metadados
+  targets e snapshot e, por último, `timestamp.json`. Configure o timestamp para revalidação e retenha
+  as versões de root necessárias a clientes que ficaram offline. Use repositórios e raízes confiáveis
+  distintos para `develop` e `stable`, e ensaie a troca de canal com estado de confiança separado.
 - CI (a fazer no repositório): ao marcar uma tag, construir, rodar `lange-audit` e os testes em VM,
   publicar em `develop`; promover para `stable` só depois de um período de teste.
 

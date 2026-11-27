@@ -1090,11 +1090,25 @@ fn package_from_tuf_target(raw_name: &str, target: &tough::schema::Target) -> Re
 }
 
 fn fetch_tuf_and_install(root: &Path, pkg: &IndexPkg) -> Result<()> {
-    let repository = load_tuf_repository(root, true)?;
+    let repository = load_tuf_repository(root, false)?;
     let target = TargetName::new(pkg.target_path.clone())?;
+    let metadata = repository
+        .targets()
+        .signed
+        .targets
+        .get(&target)
+        .context("TUF target changed since planning the upgrade; run lang sync and retry")?;
+    ensure!(
+        package_from_tuf_target(target.raw(), metadata)? == *pkg,
+        "TUF package changed since planning the upgrade; run lang sync and retry"
+    );
     let directory = tmpdir(root, &format!("tuf-dl-{}", pkg.name))?;
     let runtime = tuf_runtime()?;
-    runtime.block_on(repository.save_target(&target, &directory, Prefix::None))?;
+    if let Err(error) = runtime.block_on(repository.save_target(&target, &directory, Prefix::None))
+    {
+        let _ = std::fs::remove_dir_all(&directory);
+        return Err(error.into());
+    }
     let pkgfile = directory.join(&pkg.target_path);
     ensure!(pkgfile.is_file(), "TUF package target was not saved");
     let expect = Upgrade {
@@ -1110,9 +1124,9 @@ fn fetch_tuf_and_install(root: &Path, pkg: &IndexPkg) -> Result<()> {
         new: pkg.clone(),
         held: false,
     };
-    install_package(root, &pkgfile, Some(&expect))?;
+    let result = install_package(root, &pkgfile, Some(&expect));
     let _ = std::fs::remove_dir_all(directory);
-    Ok(())
+    result
 }
 
 /// `lang get NAME…`: install packages that are not installed yet from the signed binary repository

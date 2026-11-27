@@ -6,7 +6,7 @@ license = "MIT"
 
 [source]
 url = "lang-0.2.0.tar.gz"
-sha256 = "b7a80341ed68275d666a53cce59f8da9c48a94288e4b74cee818657262f6bbaa"
+sha256 = "95614445d0a32257b08ad1b6bd527d315b65094be2fceccaa10c773303e5632e"
 
 [dependencies]
 build = ["musl", "gcc", "binutils"]
@@ -22,6 +22,6 @@ steps = [
     # NOTE: the source is a snapshot tarball of ../lang; re-roll it (and the
     # sha256) when the lang source changes.
     "printf '#!/bin/sh\\nexec %s/usr/bin/x86_64-linux-musl-gcc --sysroot=%s \"$@\"\\n' \"$LANG_ROOT\" \"$LANG_ROOT\" > cc-musl-sysroot && chmod +x cc-musl-sysroot",
-    "PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_HOME=$PWD/.cargo-home CC_x86_64_unknown_linux_musl=$PWD/cc-musl-sysroot AR_x86_64_unknown_linux_musl=$LANG_ROOT/usr/bin/x86_64-linux-musl-ar cargo build --release --target x86_64-unknown-linux-musl",
+    "PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_HOME=$PWD/.cargo-home CC_x86_64_unknown_linux_musl=$PWD/cc-musl-sysroot AR_x86_64_unknown_linux_musl=$LANG_ROOT/usr/bin/x86_64-linux-musl-ar cargo build --locked --release --target x86_64-unknown-linux-musl",
     "install -D target/x86_64-unknown-linux-musl/release/lang $DESTDIR/usr/bin/lang",
 ]
