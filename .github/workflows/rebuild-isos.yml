@@ -1,0 +1,72 @@
+name: Rebuild LangeOS ISOs
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/security-performance-hardening
+    paths:
+      - '.github/workflows/rebuild-isos.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTUP_TOOLCHAIN: 1.97.1
+
+jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake bison flex python3 meson ninja-build pkg-config bc libelf-dev zlib1g-dev libssl-dev cpio xorriso mtools zstd kmod uidmap texinfo
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add x86_64-unknown-linux-musl
+          # Recipes use a fixed PATH and a private HOME.
+          sudo ln -sf "$(rustup which cargo)" /usr/local/bin/cargo
+          sudo ln -sf "$(rustup which rustc)" /usr/local/bin/rustc
+      - name: Verify namespaces used by recipes and APK
+        run: |
+          if ! unshare --user --map-root-user --mount --pid --fork --net true; then
+            sudo apparmor_parser -r contrib/apparmor/lang-unshare
+          fi
+          unshare --user --map-root-user --mount --pid --fork --net true
+          unshare --user --map-root-user --map-auto true
+      - name: Build and validate the package manager
+        run: |
+          cargo test --locked --manifest-path lang/Cargo.toml
+          cargo build --locked --manifest-path lang/Cargo.toml
+      - name: Build all ISO packages from recipes
+        env:
+          LANG_ALLOW_UNSIGNED_REPO: '1'
+        run: |
+          root="$RUNNER_TEMP/langeos-root"
+          repo="$PWD/lang-repo/core"
+          lang="$PWD/lang/target/debug/lang"
+          # Build the host-compiled recipes before installing the target GCC
+          # into the root, where it takes precedence on the build PATH.
+          for package in base-layout musl busybox apk-tools ca-certificates alpine-keys zlib libcap openrc base-system doas grub linux-kernel linux-kernel-ui desktop-session lang; do
+            "$lang" --root "$root" --repo "$repo" install "$package"
+          done
+          out="$RUNNER_TEMP/langeos-isos"
+          mkdir -p "$out"
+          for image in iso:server iso-desktop:desktop iso-gaming:gaming; do
+            "$lang" --root "$root" --repo "$repo" image build --target "${image%:*}" --out "$out/langeos-${image#*:}.iso"
+          done
+          contrib/vmtest/check-iso-size.sh "$out"
+          (cd "$out" && sha256sum ./*.iso > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reconstructed-isos
+          path: ${{ runner.temp }}/langeos-isos
+          if-no-files-found: error

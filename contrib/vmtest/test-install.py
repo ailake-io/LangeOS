@@ -50,6 +50,7 @@ with tempfile.TemporaryDirectory(prefix="lange-install-") as work:
 
         provision("installed-uefi", None, True)
         print(vm.run("uname -r; df -k /; grep -E 'MemTotal|MemAvailable' /proc/meminfo", 30, False))
+        print(vm.run("du -kx -d 2 /boot /usr /var /lib 2>/dev/null | sort -nr | head -25", 60, False))
         audit = vm.run("doas lange-audit; rc=$?; echo AUDIT_RC=$rc", 90)
         print(audit)
         if not re.search(r"^AUDIT_RC=0$", audit, re.M):

@@ -104,6 +104,18 @@ os artefatos experimentais mediram 62.652.416 bytes (server) e 71.827.456 bytes
 (desktop). Ambos ficaram dentro do orçamento. A server ficou a 262.144 bytes do
 limite. Essa medição não substitui uma reconstrução de todos os pacotes.
 
+Uma segunda instalação server mediu 217.064 KiB usados em `df -k`. No
+inventário por diretório, `/usr/lib/python3.12` ocupava 30.996 KiB,
+`/usr/libexec/rc` 12.756 KiB e `/boot` 22.264 KiB. No Alpine 3.22,
+`nfs-utils` depende de Python, por isso remover o runtime exige preservar o
+suporte a cliente NFS por outro caminho.
+
+A receita do OpenRC agora remove símbolos de depuração na instalação. No
+experimento com 55 executáveis do OpenRC na ISO server que já incluía o
+`lang` atual, a ISO caiu de 62.652.416 para 60.817.408 bytes e chegou ao
+assistente por BIOS em QEMU. A reconstrução integral ainda precisa confirmar
+o tamanho e repetir a validação do sistema instalado.
+
 O teste de atualização agora simula falha na criação de uma nova cópia de rollback e
 confirma que a cópia anterior permanece íntegra e pode ser restaurada. O empacotamento
 também testa a propagação de `ENOSPC` usando `/dev/full`, a preservação da saída anterior
