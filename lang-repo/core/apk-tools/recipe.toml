@@ -5,7 +5,7 @@ description = "Alpine Package Keeper (apk), static musl binary (spec §3.8)"
 license = "GPL-2.0-only"
 
 [source]
-url = "https://gitlab.alpinelinux.org/alpine/apk-tools/-/archive/v2.14.12/apk-tools-v2.14.12.tar.gz"
+url = "apk-tools-v2.14.12.tar.gz"
 sha256 = "62dcb1951108ba24c7478bbca402ea9a34b3bb09baa161b220d0a18e15645e35"
 
 [dependencies]
