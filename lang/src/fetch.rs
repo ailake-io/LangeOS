@@ -69,7 +69,7 @@ pub fn download_and_verify(url: &str, expected_sha256: &str, output_path: &str) 
         let _ = std::fs::remove_file(&temp);
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Falha na verificação do Hash SHA-256!",
+            format!("SHA-256 mismatch for {url}: expected {expected_sha256}, got {result}"),
         ));
     }
 

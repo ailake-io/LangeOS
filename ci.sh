@@ -22,7 +22,13 @@ sh -n contrib/vmtest/test-secureboot-recovery.sh
 contrib/vmtest/test-secureboot-recovery.sh
 L=$PWD/lang/target/debug/lang
 for r in a b; do
-    for p in $PKGS; do "$L" --root "$W/$r" --repo lang-repo/core install "$p" >/dev/null; done
+    for p in $PKGS; do
+        if ! "$L" --root "$W/$r" --repo lang-repo/core install "$p" >"$W/build.log" 2>&1; then
+            echo "Build $r failed while installing $p" >&2
+            tail -80 "$W/build.log" >&2
+            exit 1
+        fi
+    done
     # manifesto: caminho + hash de cada arquivo/symlink instalado (meta tem timestamp, fica de fora)
     cat "$W/$r"/var/db/lang/*/files | grep -v '^d ' | sort > "$W/$r.manifest"
 done
