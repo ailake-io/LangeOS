@@ -49,18 +49,19 @@ mkdir -p /run/lang-root /run/lang-build
 mount --bind "$root" /run/lang-root
 mount --bind "$rw" /run/lang-build
 mount -o remount,bind,ro /run/lang-root
-mount -o remount,bind,ro /proc 2>/dev/null || true
+# Cover the inherited proc tree with a new read-only mount for this PID namespace.
+mount -t proc -o ro,nosuid,nodev,noexec proc /proc
 mount -t tmpfs -o nosuid,nodev,noexec,mode=1777,size=512M tmpfs /tmp
 mount -t tmpfs -o nosuid,nodev,noexec,mode=1777,size=512M tmpfs /var/tmp
-# The new tmpfs mounts cover any inherited descendants of these paths.
+# The new mounts cover any inherited descendants of these paths.
 while read -r _ _ _ _ mp opts _; do
-    case "$mp" in /tmp|/tmp/*|/var/tmp|/var/tmp/*|/run|/run/*) continue;; esac
+    case "$mp" in /tmp|/tmp/*|/var/tmp|/var/tmp/*|/run|/run/*|/proc|/proc/*) continue;; esac
     case ",$opts," in *,rw,*) ;; *) continue;; esac
     mount -o remount,bind,ro "$(printf '%b' "$mp")" 2>/dev/null || true
 done < /proc/self/mountinfo
 # Verify effective flags before running the recipe.
 while read -r _ _ _ _ mp opts _; do
-    case "$mp" in /tmp|/tmp/*|/var/tmp|/var/tmp/*|/run|/run/*) continue;; esac
+    case "$mp" in /tmp|/tmp/*|/var/tmp|/var/tmp/*|/run|/run/*|/proc|/proc/*) continue;; esac
     case ",$opts," in
         *,rw,*) printf 'build sandbox: writable mount remains at %s\n' "$mp" >&2; exit 1 ;;
     esac
