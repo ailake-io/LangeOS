@@ -10,9 +10,10 @@ sha256 = "1069fa68769607690e46b0d689f1ad9b5e346be2752ece313685b4f29ec70e25"
 
 [build]
 steps = [
-    # an .apk is concatenated gzip tars (signature, control, data): -i reads them all
-    "mkdir x && tar -xzif $LANG_SOURCE -C x 2>/dev/null; true",
+    # GNU tar reads all concatenated APK members with --ignore-zeros.
+    # Use the host binary so BusyBox in the target root cannot shadow it.
+    "mkdir x && /usr/bin/tar --extract --gzip --ignore-zeros --warning=no-unknown-keyword --file=\"$LANG_SOURCE\" --directory=x etc/apk/keys usr/share/apk/keys",
     "install -d $DESTDIR/etc/apk/keys $DESTDIR/usr/share/apk/keys",
     "cp x/etc/apk/keys/* $DESTDIR/etc/apk/keys/",
-    "cp -r x/usr/share/apk/keys/* $DESTDIR/usr/share/apk/keys/ 2>/dev/null; true",
+    "cp -r x/usr/share/apk/keys/* $DESTDIR/usr/share/apk/keys/",
 ]

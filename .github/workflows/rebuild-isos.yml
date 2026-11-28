@@ -7,6 +7,8 @@ on:
       - codex/security-performance-hardening
     paths:
       - '.github/workflows/rebuild-isos.yml'
+      - 'lang-repo/core/**'
+      - 'lang-repo/images/**'
 
 permissions:
   contents: read
