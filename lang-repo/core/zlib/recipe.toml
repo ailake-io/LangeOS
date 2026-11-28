@@ -7,7 +7,7 @@ license = "Zlib"
 apk_provides = []  # static-only: Alpine libs need the shared libz.so.1 (gz*/inflate*), so apk must install its own zlib
 
 [source]
-url = "https://zlib.net/fossils/zlib-1.3.2.tar.gz"
+url = "zlib-1.3.2.tar.gz"
 sha256 = "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"
 
 [dependencies]
