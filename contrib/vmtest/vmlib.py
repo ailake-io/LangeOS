@@ -11,7 +11,8 @@ def start(iso,tag,uefi=True,tpm=True,mem=1536,smp=2):
     ser=f'{D}/ser-{tag}.sock'; mon=f'{D}/mon-{tag}.sock'; ts=f'{D}/tpm/sock-{tag}'
     if tpm:
         procs.append(subprocess.Popen(['swtpm','socket','--tpm2','--tpmstate',f'dir={D}/tpm','--ctrl',f'type=unixio,path={ts}','--flags','not-need-init,startup-clear'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)); time.sleep(1)
-    a=['qemu-system-x86_64','-enable-kvm','-cpu','host','-m',str(mem),'-smp',str(smp),'-device','virtio-vga','-display','none','-serial',f'unix:{ser},server,nowait','-monitor',f'unix:{mon},server,nowait','-drive',f'file={D}/disk.qcow2,if=virtio','-nic','user']
+    accel = ['-accel', 'tcg'] if os.environ.get('QEMU_ACCEL') == 'tcg' else ['-enable-kvm', '-cpu', 'host']
+    a=['qemu-system-x86_64', *accel, '-m',str(mem),'-smp',str(smp),'-device','virtio-vga','-display','none','-serial',f'unix:{ser},server,nowait','-monitor',f'unix:{mon},server,nowait','-drive',f'file={D}/disk.qcow2,if=virtio','-nic','user']
     if uefi: a+=['-machine','q35,smm=on','-global','driver=cfi.pflash01,property=secure,value=on','-drive','if=pflash,format=raw,unit=0,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd,readonly=on','-drive',f'if=pflash,format=raw,unit=1,file={D}/vars.fd']
     if tpm: a+=['-chardev',f'socket,id=chrtpm,path={ts}','-tpmdev','emulator,id=tpm0,chardev=chrtpm','-device','tpm-crb,tpmdev=tpm0']
     if iso: a+=['-cdrom',iso,'-boot','d']

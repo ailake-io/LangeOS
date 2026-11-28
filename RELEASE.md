@@ -76,6 +76,33 @@ O CI fixa o Rust em 1.97.1 e referencia as ações por SHA. Cada worker de repro
 anexa um inventário com commit, hash do lockfile, versões do Rust/Cargo, kernel e pacotes do host.
 Para validar os limites de tamanho em artefatos já construídos, execute
 `contrib/vmtest/check-iso-size.sh DIRETÓRIO` ou informe `ISO_DIR` ao `ci.sh`.
+Para testar a instalação em disco descartável por BIOS e auditar o boot do
+sistema instalado por UEFI, execute `QEMU_ACCEL=tcg python3 contrib/vmtest/test-install.py ISO_SERVER`.
+O teste requer QEMU, `qemu-img` e OVMF em `/usr/share/OVMF`. Em hosts com KVM,
+omita `QEMU_ACCEL=tcg`. As medições em TCG não equivalem ao orçamento de boot em KVM.
+Passe `server` após o caminho da ISO para instalar a edição pela rede e verificar
+que a política de entrada do nftables está ativa e configurada como `drop`.
+
+Validação local das ISOs existentes: as imagens server e desktop chegaram ao
+assistente inicial em UEFI/OVMF com TCG (87,1 s e 89,1 s em execução paralela).
+A instalação da edição base pela ISO server levou 19,5 s após a confirmação.
+O disco instalado iniciou por UEFI, com login confirmado e `lange-audit` em
+código 0. O auditor avisou que o firewall não foi verificado pois `nft` não
+estava instalado na edição base. O disco usava 103.368 KiB. No momento da
+leitura, `MemTotal - MemAvailable` era 113.344 KiB para a edição base.
+Esses números descrevem os artefatos existentes, anteriores ao build atual.
+
+Na edição server instalada pela mesma ISO, o instalador levou 83,3 s após a
+confirmação. O login por UEFI e o `lange-audit` passaram, e o nftables confirmou
+`policy drop` na entrada. O disco usava 217.056 KiB, acima da meta documentada de
+150 MB. A diferença entre `MemTotal` e `MemAvailable` no momento da leitura era
+122.032 KiB, a confirmar em uma medição padronizada de RAM ociosa.
+
+O `lang` atual compilado para x86_64 musl estático ficou em 6.590.848 bytes e
+passou o teste TUF ponta a ponta. Ao substituir só esse binário nas ISOs existentes,
+os artefatos experimentais mediram 62.652.416 bytes (server) e 71.827.456 bytes
+(desktop). Ambos ficaram dentro do orçamento. A server ficou a 262.144 bytes do
+limite. Essa medição não substitui uma reconstrução de todos os pacotes.
 
 O teste de atualização agora simula falha na criação de uma nova cópia de rollback e
 confirma que a cópia anterior permanece íntegra e pode ser restaurada. O empacotamento
@@ -92,6 +119,10 @@ preserva a cópia feita antes da primeira tentativa e que o rollback restaura o 
 O banco publica o arquivo de versão por último, por renomeação atômica. Um teste
 provoca falha na gravação do manifesto e confirma que a versão anterior continua
 registrada. A cópia de rollback já está disponível quando a nova versão é publicada.
+O teste TUF também encerra o processo após a substituição dos arquivos e a gravação
+da versão nova, durante o registro no apk. Depois verifica que o rollback restaura
+o binário e o registro anteriores e que uma nova atualização funciona. Ainda falta
+ensaiar a perda de energia durante a substituição dos arquivos em uma VM.
 
 - [x] Verificar formatação Rust e Clippy em cada push e pull request.
 - [x] Configurar consulta de advisories RustSec do `Cargo.lock` em CI.

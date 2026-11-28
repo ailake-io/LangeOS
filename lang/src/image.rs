@@ -747,11 +747,14 @@ pub fn build(
         }
         _ => bail!("unknown image kind '{kind}' (docker, wsl, qcow2, iso, rpi)"),
     };
-    let mb = size / 1024 / 1024;
-    println!("{}: {} MB (limit {} MB)", out.display(), mb, m.max_mb);
-    if mb > m.max_mb {
+    let limit = u128::from(m.max_mb) * 1024 * 1024;
+    println!("{}: {} bytes (limit {} MiB)", out.display(), size, m.max_mb);
+    if u128::from(size) > limit {
         std::fs::remove_file(&out).ok();
-        bail!("{target} image is {mb} MB, over the {} MB limit", m.max_mb);
+        bail!(
+            "{target} image is {size} bytes, over the {} MiB limit",
+            m.max_mb
+        );
     }
     Ok(())
 }

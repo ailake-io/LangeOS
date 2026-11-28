@@ -44,6 +44,16 @@ features = []
 dependencies = []
 reason = "explicit"
 META
+    cat > "$dir/var/db/lang/demo/recipe.toml" <<RECIPE
+[package]
+name = "demo"
+version = "$version"
+description = "TUF test fixture"
+license = "MIT"
+apk_provides = ["cmd:demo"]
+[build]
+steps = ["true"]
+RECIPE
 }
 publish() {
     "$publisher" "$1" "$2" "$3" --root "$root" --key "$work/targets.key" \
@@ -80,47 +90,47 @@ mv "$work/repo/metadata" "$work/offline-metadata"
 cp "$client/var/db/lang/demo/meta" "$work/pre-interruption-meta"
 # Serve one byte and leave the stream open. This holds the real client in its
 # download phase without a timing race or a network service.
-python3 - "$LANG_BIN" "$client" "$target" "$work/good" <<'PY'
+interrupt_at_fifo() {
+    python3 - "$LANG_BIN" "$client" "$@" <<'PY'
 import errno
 import os
-from pathlib import Path
-import shutil
+import signal
 import subprocess
 import sys
 import time
 
-lang, client, target, good = sys.argv[1:]
-target = Path(target)
-target.unlink()
-os.mkfifo(target)
-try:
-    with subprocess.Popen([lang, "--root", client, "upgrade", "--security"]) as process:
-        writer = None
-        try:
-            deadline = time.monotonic() + 15
-            while writer is None:
-                try:
-                    writer = os.open(target, os.O_WRONLY | os.O_NONBLOCK)
-                except OSError as error:
-                    if error.errno != errno.ENXIO:
-                        raise
-                    if process.poll() is not None or time.monotonic() >= deadline:
-                        raise RuntimeError("client did not open the download stream") from error
-                    time.sleep(0.05)
-            with open(good, "rb") as package:
+lang, client, target, *good = sys.argv[1:]
+with subprocess.Popen([lang, "--root", client, "upgrade", "--security"]) as process:
+    writer = None
+    try:
+        deadline = time.monotonic() + 15
+        while writer is None:
+            try:
+                writer = os.open(target, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError as error:
+                if error.errno != errno.ENXIO:
+                    raise
+                if process.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError("client did not open the test pipe") from error
+                time.sleep(0.05)
+        if good:
+            with open(good[0], "rb") as package:
                 os.write(writer, package.read(1))
+        process.kill()
+        if process.wait(timeout=10) != -signal.SIGKILL:
+            raise RuntimeError("client did not terminate at the test pipe")
+    finally:
+        if writer is not None:
+            os.close(writer)
+        if process.poll() is None:
             process.kill()
-            if process.wait(timeout=10) != -9:
-                raise RuntimeError("client did not terminate during download")
-        finally:
-            if writer is not None:
-                os.close(writer)
-            if process.poll() is None:
-                process.kill()
-finally:
-    target.unlink()
-    shutil.copyfile(good, target)
 PY
+}
+rm "$target"
+mkfifo "$target"
+interrupt_at_fifo "$target" "$work/good"
+rm "$target"
+cp "$work/good" "$target"
 test "$(cat "$client/usr/bin/demo")" = 1.0
 cmp "$work/pre-interruption-meta" "$client/var/db/lang/demo/meta"
 if [ "${TEST_FULL_FILESYSTEM:-0}" = 1 ]; then
@@ -179,6 +189,20 @@ cat "$work/error"
 rg -qi 'signature|verify.*root' "$work/error"
 cp "$root" "$work/repo/metadata/2.root.json"
 "$LANG_BIN" --root "$client" sync
+# The apk world file is read after the package files and lang database
+# are updated, before the publisher cleans the pending rollback copy.
+apk_world=$client/etc/apk/world
+cp "$apk_world" "$work/apk-world"
+rm "$apk_world"
+mkfifo "$apk_world"
+interrupt_at_fifo "$apk_world"
+rm "$apk_world"
+cp "$work/apk-world" "$apk_world"
+test "$(cat "$client/usr/bin/demo")" = 3.0
+rg -q '^version = "3.0"$' "$client/var/db/lang/demo/meta"
+"$LANG_BIN" --root "$client" rollback demo
+test "$(cat "$client/usr/bin/demo")" = 2.0
+rg -q '^version = "2.0"$' "$client/var/db/lang/demo/meta"
 "$LANG_BIN" --root "$client" upgrade --security
 test "$(cat "$client/usr/bin/demo")" = 3.0
 cp "$work/old/metadata/timestamp.json" "$work/repo/metadata/timestamp.json"
