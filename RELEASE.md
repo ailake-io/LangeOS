@@ -86,6 +86,12 @@ banco de pacotes permanecem intactos. O teste TUF também encerra o cliente dura
 o download e comprova que uma nova execução conclui a atualização. Ainda falta
 executar o cenário de filesystem cheio no CI e testar interrupção e reinício na
 fase que substitui os arquivos instalados.
+Um teste do atualizador reproduz o estado após a substituição de um binário
+e antes da gravação da nova versão no banco. Ele confirma que a nova tentativa
+preserva a cópia feita antes da primeira tentativa e que o rollback restaura o binário anterior.
+O banco publica o arquivo de versão por último, por renomeação atômica. Um teste
+provoca falha na gravação do manifesto e confirma que a versão anterior continua
+registrada. A cópia de rollback já está disponível quando a nova versão é publicada.
 
 - [x] Verificar formatação Rust e Clippy em cada push e pull request.
 - [x] Configurar consulta de advisories RustSec do `Cargo.lock` em CI.

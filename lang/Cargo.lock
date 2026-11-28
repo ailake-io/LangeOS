@@ -955,6 +955,7 @@ dependencies = [
  "serde",
  "sha2",
  "tar",
+ "tempfile",
  "tokio",
  "toml",
  "tough",

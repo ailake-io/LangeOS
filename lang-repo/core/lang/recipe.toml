@@ -6,7 +6,7 @@ license = "MIT"
 
 [source]
 url = "lang-0.2.0.tar.gz"
-sha256 = "1f8c3186ffc6ad687c2e820591699a9831f528109b6b47bbb7ad705577ce9aef"
+sha256 = "a3dfc8df7e2a9adb92d70068b511f0818009534b9cf1829b973a8ab8d957a576"
 
 [dependencies]
 build = ["musl", "gcc", "binutils"]

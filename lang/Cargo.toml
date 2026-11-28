@@ -15,6 +15,7 @@ minisign-verify = "0.3.0"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 tar = "0.4"
+tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "net", "rt", "sync", "time"] }
 toml = "0.8"
 tough = { version = "0.24", features = ["http"] }

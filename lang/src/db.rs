@@ -67,8 +67,8 @@ pub fn record_install(
 ) -> Result<()> {
     let dir = pkg_dir(root, &meta.name);
     std::fs::create_dir_all(&dir)?;
-    std::fs::copy(recipe_path, dir.join("recipe.toml"))?;
-    std::fs::write(dir.join("meta"), toml::to_string_pretty(meta)?)?;
+    let recipe = std::fs::read(recipe_path)?;
+    let metadata = toml::to_string_pretty(meta)?;
     let mut manifest = String::new();
     for f in files {
         match &f.kind {
@@ -83,10 +83,28 @@ pub fn record_install(
             }
         }
     }
-    std::fs::write(dir.join("files"), manifest)?;
+    write_atomic(&dir.join("recipe.toml"), &recipe)?;
+    write_atomic(&dir.join("files"), manifest.as_bytes())?;
     if meta.reason == REASON_EXPLICIT {
         add_world(root, &meta.name)?;
     }
+    // Publish the version last, after its recipe and manifest are durable.
+    write_atomic(&dir.join("meta"), metadata.as_bytes())?;
+    Ok(())
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    let parent = path.parent().context("database path has no parent")?;
+    let mut file = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o666))
+        .tempfile_in(parent)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|e| e.error)?;
+    std::fs::File::open(parent)?.sync_all()?;
     Ok(())
 }
 
@@ -175,7 +193,7 @@ pub fn world(root: &Path) -> Result<Vec<String>> {
 
 fn write_world(root: &Path, names: &[String]) -> Result<()> {
     std::fs::create_dir_all(db_dir(root))?;
-    std::fs::write(world_path(root), names.join("\n") + "\n")?;
+    write_atomic(&world_path(root), (names.join("\n") + "\n").as_bytes())?;
     Ok(())
 }
 
@@ -205,7 +223,7 @@ pub fn set_reason(root: &Path, name: &str, reason: &str) -> Result<()> {
         .with_context(|| format!("package '{name}' is not installed"))?;
     let mut meta: Meta = toml::from_str(&text)?;
     meta.reason = reason.to_string();
-    std::fs::write(&meta_path, toml::to_string_pretty(&meta)?)?;
+    write_atomic(&meta_path, toml::to_string_pretty(&meta)?.as_bytes())?;
     if reason == REASON_EXPLICIT {
         add_world(root, name)?;
     } else {
@@ -224,4 +242,25 @@ pub fn copy_entry(from: &Path, to: &Path, name: &str) -> Result<()> {
         std::fs::copy(src.join(f), dst.join(f)).with_context(|| format!("copying {name}/{f}"))?;
     }
     set_reason(to, name, REASON_EXPLICIT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_failure_does_not_publish_new_version() {
+        let root = crate::binpkg::tests::demo_root("db-commit-failure", "1.0");
+        let dir = pkg_dir(&root, "demo");
+        let mut meta = get(&root, "demo").unwrap().unwrap().meta;
+        meta.version = "2.0".to_owned();
+        std::fs::remove_file(dir.join("files")).unwrap();
+        std::fs::create_dir(dir.join("files")).unwrap();
+
+        assert!(record_install(&root, &dir.join("recipe.toml"), &meta, &[]).is_err());
+        let stored: Meta =
+            toml::from_str(&std::fs::read_to_string(dir.join("meta")).unwrap()).unwrap();
+        assert_eq!(stored.version, "1.0");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

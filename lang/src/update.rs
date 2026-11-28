@@ -1231,7 +1231,7 @@ fn install_package_checked(
     }
 
     // rollback copy of what is installed now (only the newest one per package is kept)
-    if old.is_some() {
+    let backup = if let Some(installed) = &old {
         let rb = state(root).join("rollback");
         // copies may hold root-only config (/etc secrets): keep the directory private
         {
@@ -1248,11 +1248,17 @@ fn install_package_checked(
             root,
             package_dir.join("current.lang").strip_prefix(root)?,
         )?;
-        let pending = binpkg::pack(root, &name, &package_dir)?;
-        std::fs::rename(pending, package_dir.join("current.lang"))?;
+        let pending = pending_rollback(&package_dir, &installed.meta);
+        if !pending.is_file() {
+            let packed = binpkg::pack(root, &name, &package_dir)?;
+            std::fs::rename(packed, &pending)?;
+        }
         std::fs::File::open(&package_dir)?.sync_all()?;
         std::fs::File::open(&rb)?.sync_all()?;
-    }
+        Some((pending, package_dir))
+    } else {
+        None
+    };
 
     let new_files = crate::install_staging(root, &stage, Some(&name))?;
 
@@ -1304,11 +1310,24 @@ fn install_package_checked(
             .map(|o| o.meta.reason.clone())
             .unwrap_or_else(|| db::REASON_EXPLICIT.to_string()),
     };
+    if let Some((pending, package_dir)) = &backup {
+        // Make the predecessor discoverable even if we stop after publishing
+        // the new database version. Keep the pending name for pre-commit retries.
+        let link_dir = tempfile::tempdir_in(package_dir)?;
+        let link = link_dir.path().join("predecessor");
+        std::fs::hard_link(pending, &link)?;
+        std::fs::rename(link, package_dir.join("current.lang"))?;
+        std::fs::File::open(package_dir)?.sync_all()?;
+    }
     db::record_install(root, &recipe, &meta, &new_files)?;
     apkdb::register(root, &name, &up.meta.version, &up.meta.apk_provides)?;
     if name.starts_with("linux-kernel") {
         std::fs::create_dir_all(root.join("run"))?;
         std::fs::write(root.join("run/reboot-required"), "")?;
+    }
+    if let Some((pending, package_dir)) = backup {
+        std::fs::remove_file(pending)?;
+        std::fs::File::open(package_dir)?.sync_all()?;
     }
     let _ = std::fs::remove_dir_all(&stage);
     let _ = std::fs::remove_dir_all(recipe.parent().unwrap());
@@ -1342,7 +1361,10 @@ pub fn rollback(root: &Path, name: &str) -> Result<()> {
         .collect();
     found.sort();
     let current = rb.join(name).join("current.lang");
-    let f = if current.is_file() {
+    let pending = db::get(root, name)?.map(|p| pending_rollback(&rb.join(name), &p.meta));
+    let f = if let Some(pending) = pending.filter(|p| p.is_file()) {
+        pending
+    } else if current.is_file() {
         current
     } else {
         found
@@ -1359,6 +1381,17 @@ pub fn rollback(root: &Path, name: &str) -> Result<()> {
     let result = install_package_checked(root, &keep, None, Some(name));
     let _ = std::fs::remove_dir_all(keep.parent().unwrap());
     result
+}
+
+fn pending_rollback(package_dir: &Path, meta: &db::Meta) -> PathBuf {
+    // Keep the snapshot from before the first attempt while the database still
+    // describes that installation. A retry must not pack a partially updated tree.
+    package_dir.join(format!(
+        "pending-{}-{}-{}.lang",
+        hex::encode(&meta.version),
+        meta.release,
+        meta.installed_at
+    ))
 }
 
 fn ensure_safe_rollback_name(name: &str) -> Result<()> {
@@ -1664,7 +1697,22 @@ mod tests {
         assert!(plan_from(&root, &idx).unwrap()[0].held);
         hold(&root, "demo", false).unwrap();
 
+        // Simulate termination after replacing an owned binary but before the
+        // package database records the new version.
+        let rollback_dir = state(&root).join("rollback/demo");
+        let installed = db::get(&root, "demo").unwrap().unwrap();
+        let pending = pending_rollback(&rollback_dir, &installed.meta);
+        let packed = binpkg::pack(&root, "demo", &rollback_dir).unwrap();
+        std::fs::rename(packed, &pending).unwrap();
+        let backup_hash = fetch::sha256_file(&pending).unwrap();
+        std::fs::write(root.join("usr/bin/demo"), "binary 2.0").unwrap();
+
         install_package(&root, &pkgfile, None).unwrap();
+        assert!(!pending.exists());
+        assert_eq!(
+            fetch::sha256_file(&rollback_dir.join("current.lang")).unwrap(),
+            backup_hash,
+        );
         assert_eq!(
             std::fs::read_to_string(root.join("usr/bin/demo")).unwrap(),
             "binary 2.0"
