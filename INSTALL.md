@@ -118,10 +118,24 @@ administrador. Depois:
   Aparência, programas e atalhos são arquivos de texto: `lange-theme list`, `lange-theme set midnight|paper|lange`,
   `lange-theme edit`. Leia `/usr/share/doc/lange-desktop/README`.
 
+  As edições desktop e gaming incluem PipeWire e WirePlumber para áudio.
+  Aplicativos compatíveis podem usar os portais da sessão Labwc para selecionar
+  arquivos e compartilhar a tela. A configuração usa GTK para os diálogos e
+  wlroots para captura e compartilhamento.
+  No menu do desktop, **Getting started** reúne conexão Wi-Fi, dispositivos de
+  áudio, monitores e instalação opcional do Firefox.
+
+  Rode `lange-gaming-check` no terminal da sessão gráfica para identificar o
+  dispositivo Vulkan, detectar renderização por software e conferir se a Steam
+  Flatpak consegue acessar um dispositivo de renderização. A Steam exige pelo
+  menos 3 GiB livres para iniciar a instalação. O QCOW2 gaming oferece 32 GiB de
+  capacidade virtual. Reserve espaço adicional para os jogos.
+
   **Ajustes de desempenho do gaming** (`lange-gaming-tune`, serviço ligado a cada boot; `lange-gaming-tune status`
   mostra o que está valendo; opções em `/etc/lange/gaming.conf`):
   - governor da CPU `performance` (em notebook, `schedutil`); `vm.max_map_count=1048576` (muitos jogos e o Proton
-    travam sem isso); `kernel.split_lock_mitigate=0` (evita travadas em jogos do Proton);
+    travam sem isso). A mitigação de split lock mantém o padrão do kernel, com
+    desativação opcional em `/etc/lange/gaming.conf`;
   - **zram** (swap comprimido na RAM, 50% da RAM) e escalonador de I/O por tipo de disco (`none` no NVMe);
   - áudio PipeWire de baixa latência (256 amostras a 48 kHz, ~5 ms);
   - **emuladores**: RetroArch com núcleos NES/SNES/GB/GBA/N64/NDS/PS1, Dolphin (GameCube/Wii), PPSSPP e DOSBox

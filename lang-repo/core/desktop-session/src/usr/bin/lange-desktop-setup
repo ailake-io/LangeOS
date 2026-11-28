@@ -1,0 +1,48 @@
+#!/bin/sh
+# Entry points for common first-use tasks in the desktop session.
+case "${1:-}" in
+    wifi)
+        if command -v iwctl >/dev/null 2>&1; then
+            printf '%s\n' 'Use "device list" to find the adapter, then "station DEVICE scan" and "station DEVICE get-networks".' \
+                'Connect with "station DEVICE connect NETWORK". Use "exit" to close.'
+            exec iwctl
+        fi
+        echo "Wi-Fi tools are not installed."
+        ;;
+    audio)
+        if command -v pavucontrol >/dev/null 2>&1; then
+            exec pavucontrol
+        fi
+        if command -v wpctl >/dev/null 2>&1; then
+            wpctl status
+            printf '\n%s\n' 'To select an output or microphone, run wpctl set-default ID.' \
+                'For a graphical mixer, run doas apk add pavucontrol.'
+        else
+            echo "WirePlumber is not installed."
+        fi
+        ;;
+    displays)
+        if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wlr-randr >/dev/null 2>&1; then
+            wlr-randr
+            printf '\n%s\n' 'To change resolution, run wlr-randr --output OUTPUT --mode WIDTHxHEIGHT.'
+        else
+            echo "Open this from the Wayland desktop to inspect displays."
+        fi
+        ;;
+    browser)
+        if command -v firefox >/dev/null 2>&1; then
+            exec firefox
+        fi
+        printf 'Install Firefox using the browser stack? [y/N] '
+        read -r answer || exit 0
+        case "$answer" in y|Y|yes) doas lange-stack install browser ;; *) exit 0 ;; esac
+        ;;
+    *)
+        echo "Usage: lange-desktop-setup wifi|audio|displays|browser" >&2
+        exit 2
+        ;;
+esac
+if [ -t 0 ]; then
+    printf '\nPress Enter to close. '
+    read -r answer
+fi

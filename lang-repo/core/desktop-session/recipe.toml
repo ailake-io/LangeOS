@@ -6,7 +6,7 @@ license = "MIT"
 
 [source]
 url = "desktop-session-0.18.tar.gz"
-sha256 = "028681c9fbe804f335ba3d9009f0f29785b55ee005f408c93535604d7c56f7ee"
+sha256 = "7db1720978430bde20435c1e99aa138b87c6c8ab52f3c9ed097957e69740e84f"
 
 [dependencies]
 run = ["base-layout", "base-system", "openrc"]  # apk side: labwc foot yambar fuzzel swaybg doas ... (see images/*.toml)

@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")"
 VER=$(sed -n 's/^version = "\(.*\)"/\1/p' recipe.toml | head -1)
 T=desktop-session-$VER.tar.gz
-tar --sort=name --mtime='2026-01-01 00:00Z' --owner=0 --group=0 --numeric-owner -C src -cf - . | gzip -n -9 > "$T"
+tar --sort=name --mtime='2026-01-01 00:00Z' --owner=0 --group=0 --numeric-owner --mode='a=rX,u+w' -C src -cf - . | gzip -n -9 > "$T"
 H=$(sha256sum "$T" | cut -d' ' -f1)
 sed -i "s/^sha256 = \".*\"/sha256 = \"$H\"/" recipe.toml
 echo "$T $H"

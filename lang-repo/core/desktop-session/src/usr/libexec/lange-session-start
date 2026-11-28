@@ -19,7 +19,12 @@ case "$PANEL" in
     *) ${PANEL_CMD:-$PANEL} >/dev/null 2>&1 & ;;
 esac
 [ "$1" = --visuals ] && exit 0
-# sound (gaming edition): PipeWire with the PulseAudio compatibility server, when installed
+# Give D-Bus-activated portals access to the Wayland session.
+if [ -n "$DBUS_SESSION_BUS_ADDRESS" ] && [ -n "$WAYLAND_DISPLAY" ] &&
+    command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+fi
+# PipeWire with the PulseAudio compatibility server, when installed.
 for d in pipewire wireplumber pipewire-pulse; do command -v "$d" >/dev/null 2>&1 && ! pgrep -x -u "$(id -u)" "$d" >/dev/null 2>&1 && { "$d" >/dev/null 2>&1 & }; done
 [ "$AUTOSTART_TERMINAL" = yes ] && lange-terminal >/dev/null 2>&1 &
 wait

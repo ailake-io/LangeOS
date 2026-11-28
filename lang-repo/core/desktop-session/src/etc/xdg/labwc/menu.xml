@@ -5,6 +5,12 @@
     <item label="Files" icon="system-file-manager"><action name="Execute"><command>lange-files</command></action></item>
     <item label="Launcher"><action name="Execute"><command>lange-launcher</command></action></item>
     <menu id="apps" label="Applications" execute="/usr/libexec/lange-menu"/>
+    <menu id="first-steps" label="Getting started">
+      <item label="Connect to Wi-Fi"><action name="Execute"><command>lange-terminal lange-desktop-setup wifi</command></action></item>
+      <item label="Audio devices"><action name="Execute"><command>lange-terminal lange-desktop-setup audio</command></action></item>
+      <item label="Displays and resolution"><action name="Execute"><command>lange-terminal lange-desktop-setup displays</command></action></item>
+      <item label="Web browser"><action name="Execute"><command>lange-terminal lange-desktop-setup browser</command></action></item>
+    </menu>
     <separator />
     <menu id="themes" label="Theme">
       <item label="LangeOS teal"><action name="Execute"><command>lange-theme set lange</command></action></item>

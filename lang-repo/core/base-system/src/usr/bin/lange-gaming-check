@@ -1,0 +1,39 @@
+#!/bin/sh
+# Diagnose graphics and the system Steam installation from a regular desktop session.
+app=com.valvesoftware.Steam
+
+echo "Host Vulkan:"
+if ! command -v vulkaninfo >/dev/null 2>&1; then
+    echo "  vulkaninfo is unavailable (package: vulkan-tools)."
+elif summary=$(vulkaninfo --summary 2>/dev/null); then
+    printf '%s\n' "$summary" | awk '
+        /deviceName|deviceType|driverName/ { print "  " $0 }
+        /deviceType/ {
+            devices++
+            if ($0 !~ /PHYSICAL_DEVICE_TYPE_CPU/) hardware++
+        }
+        END {
+            if (!devices) print "  No Vulkan device reported."
+            else if (!hardware) print "  Warning: Vulkan is running in software only."
+        }'
+else
+    echo "  Vulkan initialization failed. Check the GPU driver and render device permissions."
+fi
+
+echo "Steam Flatpak:"
+if ! command -v flatpak >/dev/null 2>&1 || ! flatpak info --system "$app" >/dev/null 2>&1; then
+    echo "  System Steam is not installed. Run: doas lange-gaming-setup"
+    exit 0
+fi
+printf '  Runtime: %s\n' "$(flatpak info --system --show-runtime "$app")"
+if flatpak run --system --command=sh "$app" -c '
+    for node in /dev/dri/renderD*; do
+        [ -c "$node" ] && [ -r "$node" ] && [ -w "$node" ] && exit 0
+    done
+    exit 1
+' >/dev/null 2>&1; then
+    echo "  A DRM render node is accessible inside the Steam sandbox."
+else
+    echo "  Could not verify a render node inside Steam. Check the GPU driver and user permissions."
+fi
+echo "  Play a game to verify Vulkan and Proton inside the runtime."

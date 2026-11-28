@@ -7,16 +7,27 @@
 # Steam is a 32-bit glibc program: it cannot run on musl directly, so it lives in its Flatpak runtime.
 DONE=/var/lib/lange/gaming-setup.done; LOG=/var/log/lange-gaming-setup.log; PENDING=/usr/local/share/applications/lange-steam-pending.desktop
 APP=com.valvesoftware.Steam
-[ "$1" = --status ] && { if [ -e "$DONE" ]; then echo done; elif pgrep -f 'flatpak install' >/dev/null 2>&1; then echo installing; else echo pending; fi; exit 0; }
+steam_installed() { flatpak info --system "$APP" >/dev/null 2>&1; }
+steam_ready() {
+    [ -e "$DONE" ] && steam_installed || return 1
+    overrides=$(flatpak override --system --show "$APP") || return 1
+    for path in /usr/lib/udev/rules.d /etc/udev/rules.d /run/udev; do
+        case ";$overrides;" in *"filesystems=$path:ro;"*|*";$path:ro;"*) ;; *) return 1 ;; esac
+    done
+}
+[ "$1" = --status ] && { if steam_ready; then echo done; elif pgrep -f 'flatpak install.*com\.valvesoftware\.Steam' >/dev/null 2>&1; then echo installing; else echo pending; fi; exit 0; }
 [ "$(id -u)" = 0 ] || { echo "run as root: doas lange-gaming-setup"; exit 1; }
 command -v flatpak >/dev/null || { echo "flatpak is not installed"; exit 1; }
 mkdir -p /var/lib/lange /usr/local/share/applications
+if [ -e "$DONE" ]; then
+    if steam_ready; then echo "Steam is already installed"; exit 0; fi
+    rm -f "$DONE" || exit 1
+fi
 rc-update add lange-gaming-tune default >/dev/null 2>&1   # CPU governor, max_map_count, zram, I/O scheduler
 # low-latency audio for games and emulators: 256-frame quantum at 48 kHz (5.3 ms), PipeWire may go down to 64
 mkdir -p /etc/pipewire/pipewire.conf.d /etc/pipewire/pipewire-pulse.conf.d
 printf 'context.properties = {\n    default.clock.rate = 48000\n    default.clock.quantum = 256\n    default.clock.min-quantum = 64\n    default.clock.max-quantum = 1024\n}\n' > /etc/pipewire/pipewire.conf.d/10-lange-lowlatency.conf
 printf 'pulse.properties = {\n    pulse.min.req = 256/48000\n    pulse.default.req = 512/48000\n    pulse.min.quantum = 256/48000\n}\n' > /etc/pipewire/pipewire-pulse.conf.d/10-lange-lowlatency.conf
-[ -e "$DONE" ] && { echo "Steam is already installed"; exit 0; }
 # until Steam is in place the menu shows a "Steam" entry that follows the installation
 cat > "$PENDING" <<E
 [Desktop Entry]
@@ -32,15 +43,29 @@ E
 # The module is loaded at boot, and the node is then handed to the input group (what the steam-devices udev rule
 # does when the module is already there at udev time: here it is not, so udev re-reads the rules after loading it).
 mkdir -p /etc/local.d; printf '#!/bin/sh\nmodprobe uinput 2>/dev/null\nudevadm trigger --subsystem-match=misc --action=add 2>/dev/null\nudevadm settle 2>/dev/null\n[ -e /dev/uinput ] && chgrp input /dev/uinput && chmod 0660 /dev/uinput\n' > /etc/local.d/50-uinput.start; chmod 755 /etc/local.d/50-uinput.start; modprobe uinput 2>/dev/null; [ -e /dev/uinput ] && chgrp input /dev/uinput && chmod 0660 /dev/uinput
+if ! steam_installed; then
+    mkdir -p /var/lib/flatpak || exit 1
+    available=$(df -Pk /var/lib/flatpak | awk 'NR == 2 { print $4 }')
+    case "$available" in ''|*[!0-9]*) echo "Could not check free space for Steam" >&2; exit 1 ;; esac
+    if [ "$available" -lt 3145728 ]; then
+        echo "Steam setup requires at least 3 GiB free on the filesystem containing /var/lib/flatpak." >&2
+        exit 1
+    fi
+fi
 {
     echo "== $(date) lange-gaming-setup"
-    flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || exit 1
-    flatpak install --system --noninteractive -y flathub "$APP" || exit 1
+    if ! steam_installed; then
+        flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || exit 1
+        flatpak install --system --noninteractive -y flathub "$APP" || exit 1
+    fi
 } >> "$LOG" 2>&1
-if flatpak info --system "$APP" >/dev/null 2>&1; then
+if steam_installed; then
     # Steam checks host udev metadata for controllers: expose only those rules and runtime device metadata.
-    flatpak override --system --filesystem=/usr/lib/udev/rules.d:ro --filesystem=/etc/udev/rules.d:ro --filesystem=/run/udev:ro "$APP" >> "$LOG" 2>&1
-    touch "$DONE"; rm -f "$PENDING"
+    if ! flatpak override --system --filesystem=/usr/lib/udev/rules.d:ro --filesystem=/etc/udev/rules.d:ro --filesystem=/run/udev:ro "$APP" >> "$LOG" 2>&1; then
+        echo "Steam is installed but controller configuration failed; see $LOG" >&2
+        exit 1
+    fi
+    touch "$DONE" && rm -f "$PENDING" || exit 1
     echo "Steam installed (Flathub, $APP)"
 else
     echo "Steam installation did not finish; see $LOG (it is retried at the next boot)"; exit 1

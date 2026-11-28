@@ -7,13 +7,14 @@ kind = "qcow2"
 include = ["basics"]
 editions = ["server", "desktop", "gaming"]
 lang_packages = ["linux-kernel-ui", "desktop-session"]
-disk_mb = 3072
+disk_mb = 32768
 max_mb = 1800
 packages = ["base-layout", "musl", "busybox", "apk-tools", "ca-certificates", "alpine-keys", "zlib", "lang", "libcap", "openrc", "base-system", "doas", "grub", "linux-kernel-ui", "desktop-session"]
 apk = ["iwd", "iwd-openrc", "openresolv", "wireless-regdb", "linux-firmware-intel", "linux-firmware-rtw88", "linux-firmware-rtw89", "linux-firmware-rtlwifi", "linux-firmware-ath10k", "e2fsprogs", "chrony", "chrony-openrc", "nftables", "tzdata", 
   "labwc", "foot", "pcmanfm", "librsvg", "seatd", "seatd-openrc", "eudev", "eudev-openrc", "dbus", "dbus-openrc", "libinput", "xkeyboard-config", "font-dejavu", "yambar", "fuzzel", "swaybg", "wl-clipboard", "grim", "slurp", "wlr-randr", "mesa-dri-gallium", "mesa-egl", "mesa-gles", "mesa-vulkan-ati", "mesa-vulkan-intel", "mesa-vulkan-swrast", "vulkan-loader",
-  "linux-firmware-amdgpu", "linux-firmware-i915",
+  "linux-firmware-amdgpu", "linux-firmware-i915", "vulkan-tools",
   "pipewire", "wireplumber", "pipewire-pulse", "pipewire-alsa", "alsa-utils",
+  "xdg-desktop-portal", "xdg-desktop-portal-gtk", "xdg-desktop-portal-wlr",
   "sdl2", "retroarch", "retroarch-joypad-autoconfig", "libretro-core-info", "libretro-mgba", "libretro-gambatte", "libretro-fceumm", "libretro-nestopia", "libretro-bsnes", "libretro-mupen64plus", "libretro-melonds", "libretro-desmume", "libretro-beetle-psx", "libretro-gpsp", "libretro-vbam", "dolphin-emu", "ppsspp", "dosbox-staging", "luanti", "openttd", "mangohud", "steam-devices", "flatpak",
 ]
 services = ["sysinit:udev", "sysinit:udev-trigger", "default:dbus", "default:seatd", "default:iwd", "default:chronyd", "default:lange-firewall", "default:lange-gaming-tune", "default:lange-gaming-setup"]
