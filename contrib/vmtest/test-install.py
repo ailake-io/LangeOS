@@ -11,6 +11,7 @@ if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] not in ("b
     raise SystemExit(f"usage: {sys.argv[0]} SERVER_ISO [base|server]")
 iso = Path(sys.argv[1]).resolve(strict=True)
 edition = sys.argv[2] if len(sys.argv) == 3 else "base"
+live_uefi = os.environ.get("QEMU_LIVE_UEFI") == "1"
 
 with tempfile.TemporaryDirectory(prefix="lange-install-") as work:
     os.environ["TD"] = work
@@ -32,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix="lange-install-") as work:
 
     try:
         vm.fresh_disk()
-        provision("live-bios", str(iso), False)
+        provision("live-uefi" if live_uefi else "live-bios", str(iso), live_uefi)
         vm.send(f"doas lange-install --fs ext4 --edition {edition} /dev/vda\n")
         expect("password:", 30)
         vm.send("Test1234!\n")

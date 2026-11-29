@@ -21,7 +21,9 @@ steps = [
     # python3 on the host are build-time tools (documented deviation).
     # No liblzma on the host side of the specs include path, so xzio/lzma is
     # auto-disabled; core.img compression falls back to the bundled minilzo.
-    "CC=\"$PWD/cc-musl\" TARGET_CC=gcc ./configure --target=i386 --with-platform=pc --prefix=/usr --disable-werror --disable-nls",
+    # Keep GRUB's size optimization for the BIOS core. The build environment
+    # adds -O2 to CFLAGS, which would otherwise override the target's -Os.
+    "CFLAGS=\"$CFLAGS -Os\" CC=\"$PWD/cc-musl\" TARGET_CC=gcc ./configure --target=i386 --with-platform=pc --prefix=/usr --disable-werror --disable-nls",
     "make -j${JOBS:-4}",
     "make DESTDIR=$DESTDIR install",
     # second platform: x86_64-efi (freestanding modules built with the host gcc, utilities again with

@@ -52,6 +52,23 @@ assinado (ex.: kernel gráfico) para um sistema que começou mínimo.
 
 ## Fechamento da release 1.0
 
+As ISOs reconstruídas no commit `747f539` passaram na verificação de
+SHA-256 e chegaram ao assistente de primeiro uso por UEFI em QEMU com TCG.
+As três mídias falharam no boot por BIOS. Um teste de controle da ISO server,
+com apenas o carregador El Torito substituído pelo da ISO anterior, chegou
+ao assistente por BIOS. Isso localiza a regressão na imagem de boot BIOS.
+Para repetir a matriz, use `python3 contrib/vmtest/test-iso-boot.py DIRETÓRIO_DAS_ISOS --logs DIRETÓRIO_DE_LOGS`.
+O build BIOS do GRUB agora usa `-Os`. Em três ISOs de teste remontadas com o
+carregador recompilado, a matriz passou para Server, Desktop e Gaming em
+BIOS e UEFI. A reconstrução integral executa a mesma matriz antes de publicar
+os artefatos.
+
+A edição server foi instalada pela ISO reconstruída em UEFI em 119,7 s
+após a confirmação. O disco instalado iniciou em UEFI, o `lange-audit`
+retornou 0 e o nftables confirmou a política de entrada `drop`. O disco usava
+206.076 KiB, ainda acima da meta. Para repetir, use
+`QEMU_ACCEL=tcg QEMU_LIVE_UEFI=1 python3 contrib/vmtest/test-install.py ISO_SERVER server`.
+
 Os itens abaixo impedem uma release estável. Formatação, Clippy, testes do núcleo, consulta RustSec e builds
 independentes foram executados em CI em 2026-10-08. Itens que exigem chave de produção, canais hospedados ou
 hardware físico permanecem separados das validações em repositório e VM.
