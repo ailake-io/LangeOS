@@ -22,6 +22,6 @@ steps = [
     # NOTE: the source is a snapshot tarball of ../lang; re-roll it (and the
     # sha256) when the lang source changes.
     "printf '#!/bin/sh\\nexec %s/usr/bin/x86_64-linux-musl-gcc --sysroot=%s \"$@\"\\n' \"$LANG_ROOT\" \"$LANG_ROOT\" > cc-musl-sysroot && chmod +x cc-musl-sysroot",
-    "PATH=\"$HOME/.cargo/bin:$PATH\" CARGO_HOME=$PWD/.cargo-home CC_x86_64_unknown_linux_musl=$PWD/cc-musl-sysroot CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=$PWD/cc-musl-sysroot AR_x86_64_unknown_linux_musl=$LANG_ROOT/usr/bin/x86_64-linux-musl-ar cargo build --locked --release --target x86_64-unknown-linux-musl",
+    "PATH=\"/usr/local/bin:/usr/bin:/bin:$PATH\" CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/gcc CC_x86_64_unknown_linux_gnu=/usr/bin/gcc CARGO_HOME=$PWD/.cargo-home CC_x86_64_unknown_linux_musl=$PWD/cc-musl-sysroot CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=$PWD/cc-musl-sysroot AR_x86_64_unknown_linux_musl=$LANG_ROOT/usr/bin/x86_64-linux-musl-ar cargo build --locked --release --target x86_64-unknown-linux-musl",
     "install -D target/x86_64-unknown-linux-musl/release/lang $DESTDIR/usr/bin/lang",
 ]
