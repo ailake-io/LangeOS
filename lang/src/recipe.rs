@@ -12,6 +12,8 @@ pub struct Recipe {
     pub package: Package,
     pub source: Option<Source>,
     #[serde(default)]
+    pub extra_sources: BTreeMap<String, Source>,
+    #[serde(default)]
     pub dependencies: Dependencies,
     pub build: Build,
     #[serde(default)]

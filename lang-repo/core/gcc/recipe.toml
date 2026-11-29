@@ -12,15 +12,20 @@ sha256 = "fa59c1beef8995f27c4d71c1df227587189315d3e6faff1bb4306e61b0c530eb"
 build = ["musl", "binutils", "linux-headers", "m4"]
 run = ["musl", "binutils"]
 
+[extra_sources."gmp-6.3.0.tar.xz"]
+url = "gmp-6.3.0.tar.xz"
+sha256 = "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898"
+
+[extra_sources."mpfr-4.2.2.tar.xz"]
+url = "mpfr-4.2.2.tar.xz"
+sha256 = "b67ba0383ef7e8a8563734e2e889ef5ec3c3b898a01d00fa0a6869ad81c6ce01"
+
+[extra_sources."mpc-1.3.1.tar.gz"]
+url = "mpc-1.3.1.tar.gz"
+sha256 = "ab642492f5cf882b74aa0cb730cd410a81edcdbec895183ce930e706c1c759b8"
+
 [build]
-# fetches at build time (prereq tarballs / crates / libelf .deb): explicit opt-out of the sandbox network cut-off
-network = true
 steps = [
-    # gcc is written in C++ and needs host-side gmp/mpfr/mpc; the host lacks
-    # their dev files, so build them from source here (like musl-cross-make's
-    # in-tree prerequisites). lang does not support multi-source recipes yet,
-    # so these are fetched and hash-verified in the step.
-    "printf '%s  %s\\n' a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898 gmp-6.3.0.tar.xz b67ba0383ef7e8a8563734e2e889ef5ec3c3b898a01d00fa0a6869ad81c6ce01 mpfr-4.2.2.tar.xz ab642492f5cf882b74aa0cb730cd410a81edcdbec895183ce930e706c1c759b8 mpc-1.3.1.tar.gz > prereq.sha256 && curl -fsSLO https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz && curl -fsSLO https://ftp.gnu.org/gnu/mpfr/mpfr-4.2.2.tar.xz && curl -fsSLO https://ftp.gnu.org/gnu/mpc/mpc-1.3.1.tar.gz && sha256sum -c prereq.sha256",
     # DESTDIR= is cleared on the prereq installs: lang exports DESTDIR for the
     # package staging dir, but these libs are build-time inputs, not payload.
     "tar xf gmp-6.3.0.tar.xz && mkdir build-gmp && cd build-gmp && PATH=\"$LANG_ROOT/usr/bin:$PATH\" ../gmp-6.3.0/configure --prefix=$PWD/../prereq --enable-static --disable-shared && PATH=\"$LANG_ROOT/usr/bin:$PATH\" make -j${JOBS:-4} && DESTDIR= make install",

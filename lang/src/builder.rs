@@ -71,6 +71,24 @@ pub fn build(
         work.clone()
     };
 
+    // Verify auxiliary sources before entering the network-isolated build.
+    let cache_dir = root.join("var/cache/lang/sources");
+    for (filename, source) in &recipe.extra_sources {
+        let mut components = Path::new(filename).components();
+        anyhow::ensure!(
+            matches!(components.next(), Some(std::path::Component::Normal(name)) if name == std::ffi::OsStr::new(filename))
+                && components.next().is_none(),
+            "invalid extra source filename: {filename}"
+        );
+        let fetched = fetch::fetch_source(source, recipe_dir, &cache_dir)?;
+        let mut file = std::fs::File::open(fetched)?;
+        let mut output = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(cwd.join(filename))?;
+        std::io::copy(&mut file, &mut output)?;
+    }
+
     let abs_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let abs_base = std::fs::canonicalize(&base).unwrap_or_else(|_| base.clone());
     let abs_cwd = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());

@@ -42,9 +42,21 @@ fn available() -> bool {
 /// writable build tree and private temporary filesystems.
 const JAIL: &str = r#"
 set -e
-root=$1; rw=$2; work=$3; step=$4
+root=$1; rw=$2; work=$3; step=$4; network=$5
+resolver=
+if [ "$network" = yes ]; then
+    resolver=$(readlink -f /etc/resolv.conf 2>/dev/null || true)
+    case "$resolver" in
+        /run/*) resolver_config=$(cat /etc/resolv.conf) ;;
+        *) resolver= ;;
+    esac
+fi
 mount --make-rprivate /
 mount -t tmpfs -o nosuid,nodev,noexec,mode=755,size=32M tmpfs /run
+if [ -n "$resolver" ]; then
+    mkdir -p "${resolver%/*}"
+    printf '%s\n' "$resolver_config" > "$resolver"
+fi
 mkdir -p /run/lang-root /run/lang-build
 mount --bind "$root" /run/lang-root
 mount --bind "$rw" /run/lang-build
@@ -94,7 +106,8 @@ pub fn command(
             .arg(root)
             .arg(rw)
             .arg(work)
-            .arg(step);
+            .arg(step)
+            .arg(if network { "yes" } else { "no" });
         cmd
     } else {
         let mut cmd = Command::new("sh");
