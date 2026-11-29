@@ -40,6 +40,8 @@ steps = [
     "mkdir build-gcc && cd build-gcc && PATH=\"$LANG_ROOT/usr/bin:$PATH\" LDFLAGS=-static ../configure --prefix=/usr --target=x86_64-linux-musl --with-sysroot=/ --with-build-sysroot=$LANG_ROOT --with-gmp=$PWD/../prereq --with-mpfr=$PWD/../prereq --with-mpc=$PWD/../prereq --enable-languages=c --disable-multilib --disable-nls --disable-shared --disable-bootstrap --disable-libsanitizer --disable-libquadmath --disable-libgomp --disable-plugin --disable-lto --enable-checking=release",
     "PATH=\"$LANG_ROOT/usr/bin:$PATH\" make -C build-gcc -j${JOBS:-4}",
     "PATH=\"$LANG_ROOT/usr/bin:$PATH\" make -C build-gcc DESTDIR=$DESTDIR install",
+    # The Info directory index is shared; keep only GCC's own manuals.
+    "rm -f \"$DESTDIR/usr/share/info/dir\"",
     # Cross gcc installs only target-prefixed names; provide the conventional ones.
     "ln -sf x86_64-linux-musl-gcc $DESTDIR/usr/bin/gcc && ln -sf x86_64-linux-musl-gcc $DESTDIR/usr/bin/cc",
 ]
