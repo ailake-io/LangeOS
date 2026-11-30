@@ -69,13 +69,28 @@ retornou 0 e o nftables confirmou a política de entrada `drop`. O disco usava
 206.076 KiB, ainda acima da meta. Para repetir, use
 `QEMU_ACCEL=tcg QEMU_LIVE_UEFI=1 python3 contrib/vmtest/test-install.py ISO_SERVER server`.
 
+Nas ISOs do commit `cca165a`, Desktop e Gaming foram instalados em discos
+descartáveis por UEFI e passaram no `lange-audit`. O login gráfico iniciou
+Labwc, o PipeWire respondeu a `wpctl` e o portal publicou a interface ScreenCast
+nas duas edições. A Steam Flatpak terminou o setup no Gaming. O diagnóstico
+confirmou a presença de um nó de renderização na Steam e reportou Vulkan por
+software (llvmpipe) na VM. Nenhum jogo foi executado.
+
+No Desktop e no Gaming instalados em QEMU com HDA virtual, o eudev carregou
+`snd_hda_intel` durante o boot. A placa apareceu no ALSA e o WirePlumber publicou
+a saída e a entrada padrão. O teste aguarda a publicação dos dispositivos antes
+de consultá-los. As duas edições reproduziram um WAV e capturaram pelo PipeWire
+cerca de cinco segundos de PCM estéreo a 48 kHz. Os WAVs gravados tinham
+1.044.524 bytes no Desktop e 1.077.292 bytes no Gaming.
+Ainda falta testar áudio em hardware físico e confirmar uma transmissão de tela
+com captura de quadros.
+
 Os itens abaixo impedem uma release estável. Formatação, Clippy, testes do núcleo, consulta RustSec e builds
 independentes foram executados em CI em 2026-10-08. Itens que exigem chave de produção, canais hospedados ou
 hardware físico permanecem separados das validações em repositório e VM.
 
-Os tamanhos acima foram lidos dos artefatos locais existentes; eles não foram reconstruídos durante esta rodada.
-Os boots instalados BIOS/UEFI ainda não medem a meta de performance de boot. A edição `server` e a política
-de firewall dela precisam de uma validação instalada separada.
+Os tamanhos acima foram lidos dos artefatos locais existentes. Os testes de
+boot instalado em QEMU com TCG ainda não medem a meta de performance de boot.
 
 Validação em 2026-10-08: `cargo audit` passou sem advisories nas 129 dependências; as Actions de CI e
 reprodutibilidade passaram, incluindo comparação dos manifests entre dois workers. Os cenários QEMU/KVM de
@@ -99,6 +114,9 @@ O teste requer QEMU, `qemu-img` e OVMF em `/usr/share/OVMF`. Em hosts com KVM,
 omita `QEMU_ACCEL=tcg`. As medições em TCG não equivalem ao orçamento de boot em KVM.
 Passe `server` após o caminho da ISO para instalar a edição pela rede e verificar
 que a política de entrada do nftables está ativa e configurada como `drop`.
+Passe `desktop` ou `gaming` para testar a sessão gráfica com HDA virtual. Para
+incluir reprodução e captura, defina `QEMU_TEST_AUDIO_IO=1`. Esse modo instala
+`pipewire-tools` no disco descartável e requer acesso aos repositórios Alpine.
 
 Validação local das ISOs existentes: as imagens server e desktop chegaram ao
 assistente inicial em UEFI/OVMF com TCG (87,1 s e 89,1 s em execução paralela).

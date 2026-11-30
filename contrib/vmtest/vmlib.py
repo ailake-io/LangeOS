@@ -2,7 +2,7 @@
 Needs qemu-system-x86_64, OVMF (/usr/share/OVMF), swtpm (for TPM scenarios), python3. Working dir: $TD (default /tmp/vmtest)."""
 import socket,time,re,subprocess,os,shutil
 D=os.environ.get('TD','/tmp/vmtest'); os.makedirs(D+'/tpm',exist_ok=True); procs=[]
-def start(iso,tag,uefi=True,tpm=True,mem=1536,smp=2):
+def start(iso,tag,uefi=True,tpm=True,mem=1536,smp=2,audio=False):
     for p in procs:
         p.terminate()
         try: p.wait(15)
@@ -13,6 +13,7 @@ def start(iso,tag,uefi=True,tpm=True,mem=1536,smp=2):
         procs.append(subprocess.Popen(['swtpm','socket','--tpm2','--tpmstate',f'dir={D}/tpm','--ctrl',f'type=unixio,path={ts}','--flags','not-need-init,startup-clear'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)); time.sleep(1)
     accel = ['-accel', 'tcg'] if os.environ.get('QEMU_ACCEL') == 'tcg' else ['-enable-kvm', '-cpu', 'host']
     a=['qemu-system-x86_64', *accel, '-m',str(mem),'-smp',str(smp),'-device','virtio-vga','-display','none','-serial',f'unix:{ser},server,nowait','-monitor',f'unix:{mon},server,nowait','-drive',f'file={D}/disk.qcow2,if=virtio','-nic','user']
+    if audio: a+=['-audiodev','none,id=audio0','-device','ich9-intel-hda','-device','hda-duplex,audiodev=audio0']
     if uefi: a+=['-machine','q35,smm=on','-global','driver=cfi.pflash01,property=secure,value=on','-drive','if=pflash,format=raw,unit=0,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd,readonly=on','-drive',f'if=pflash,format=raw,unit=1,file={D}/vars.fd']
     if tpm: a+=['-chardev',f'socket,id=chrtpm,path={ts}','-tpmdev','emulator,id=tpm0,chardev=chrtpm','-device','tpm-crb,tpmdev=tpm0']
     if iso: a+=['-cdrom',iso,'-boot','d']
