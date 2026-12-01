@@ -32,7 +32,8 @@ ISOs prontas em `release/virtualbox/` (confira com `sha256sum -c SHA256SUMS`): `
    | ISO | Memória | CPUs |
    |---|---|---|
    | server | 1024 MB | 1-2 |
-   | desktop / gaming | 2048 MB (gaming: 4096 MB se for abrir a Steam) | 2 |
+   | desktop | 2048 MB | 2 |
+   | gaming | 3072 MB | 2 |
 
    **EFI**: deixe desmarcado (BIOS) ou marque; os dois funcionam. Use o mesmo modo na instalação e depois.
 5. **Disco rígido**: criar novo, VDI, dinâmico. **4 GB** (server) ou **8 GB ou mais** (desktop/gaming; a Steam
@@ -72,9 +73,13 @@ Selecione a VM → **Configurações** (*Settings*):
 | Não entra na ISO | Confirme que o disco não é o primeiro dispositivo de boot (*Sistema → Ordem de boot*: óptico primeiro) |
 | Instalação sem rede / não baixa edição | *Rede* em NAT, adaptador ligado e cabo conectado |
 | Sem som | *Áudio* → Intel HD Audio |
+| Entrada e saída aparecem, mas o áudio trava | No VirtualBox 7.2.6, desligue a VM e use 2048 MB no Desktop ou 3072 MB no Gaming. Com 4096 MB, o PipeWire não conseguiu reproduzir nem gravar nas duas edições testadas. |
 
-Combinações verificadas no VirtualBox: server (BIOS e EFI), desktop (BIOS), gaming (EFI). As outras devem funcionar,
-mas não foram testadas. Jogos e aceleração 3D não foram testados.
+As ISOs do commit `cca165a` foram instaladas e passaram no `lange-audit` em BIOS e EFI nas três edições.
+O Desktop em BIOS e EFI com 2048 MB e o Gaming em EFI com 3072 MB também passaram em reprodução e captura
+de áudio virtual. Nos testes de compartilhamento de tela, o portal entregou um quadro de 1280 × 800 com
+seleção automática do monitor na VM. No Gaming com 3072 MB, a Steam Flatpak concluiu a atualização inicial
+e exibiu a tela de login. Jogos e aceleração 3D continuam pendentes.
 
 ## 2. Instalar (live → disco)
 

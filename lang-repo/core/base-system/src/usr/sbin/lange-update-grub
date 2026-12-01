@@ -4,7 +4,10 @@
 # Root device, filesystem and consoles are taken from the running system's command line.
 # usage: lange-update-grub [--keep N]    (older kernels beyond N are removed, default 3)
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 2; }
+set -e
 KEEP=3; [ "$1" = --keep ] && KEEP=$2
+case "$KEEP" in ''|*[!0-9]*) echo "--keep requires a positive kernel count" >&2; exit 2 ;; esac
+[ "$KEEP" -gt 0 ] || { echo "--keep requires a positive kernel count" >&2; exit 2; }
 set -- $(ls /boot/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V -r)
 [ $# -gt 0 ] || { echo "no kernels in /boot"; exit 1; }
 ROOT=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^root=//p'); FS=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^rootfstype=//p')
@@ -16,6 +19,7 @@ if [ -n "$LUKS" ]; then   # make sure every kernel in the menu has an initramfs
     for v in "$@"; do [ -e "/boot/initramfs-$v.img" ] || lange-mkinitramfs "$v" || exit 1; done
 fi
 T=$(mktemp /boot/grub/grub.cfg.XXXXXX) || exit 1
+trap 'rm -f "$T"' EXIT
 {
     echo 'serial --unit=0 --speed=115200'
     echo 'terminal_input serial console'
@@ -30,9 +34,12 @@ T=$(mktemp /boot/grub/grub.cfg.XXXXXX) || exit 1
 }"
     done
 } > "$T"
-chmod 644 "$T"; mv "$T" /boot/grub/grub.cfg
+chmod 644 "$T"
+mv "$T" /boot/grub/grub.cfg
+# Keep the fallback kernels on disk if publishing signed boot images fails.
+if [ -e /etc/lange/secureboot/enabled ]; then
+    lange-secureboot sign
+fi
 # prune kernels (and their modules) beyond KEEP
 n=0; for v in "$@"; do n=$((n + 1)); [ $n -le $KEEP ] && continue; rm -f /boot/vmlinuz-$v /boot/initramfs-$v.img /boot/System.map-$v /boot/config-$v; rm -rf /lib/modules/$v; done
 echo "boot menu: $(echo "$@" | cut -d' ' -f1-$KEEP)"
-# Secure Boot: new kernels must be signed before the next boot
-[ -e /etc/lange/secureboot/enabled ] && lange-secureboot sign

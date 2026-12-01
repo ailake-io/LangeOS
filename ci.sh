@@ -20,6 +20,7 @@ for f in lang-repo/core/base-system/src/usr/sbin/lange-* lang-repo/core/base-sys
 done
 sh -n contrib/vmtest/test-secureboot-recovery.sh
 contrib/vmtest/test-secureboot-recovery.sh
+sh contrib/vmtest/test-update-status.sh
 L=$PWD/lang/target/debug/lang
 for r in a b; do
     for p in $PKGS; do

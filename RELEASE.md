@@ -32,14 +32,14 @@ assinado (ex.: kernel gráfico) para um sistema que começou mínimo.
 
 | Métrica | Orçamento | Hoje |
 |---|---|---|
-| ISO server (live + instalador) | **≤ 60 MiB** | 58,1 MiB (ISO local de 2026-10-06) |
-| ISO desktop (kernel gráfico incluso) | ≤ 85 MiB | 66,8 MiB (ISO local de 2026-10-06) |
+| ISO server (live + instalador) | **≤ 60 MiB** | 55,7 MiB (`cca165a`) |
+| ISO desktop (kernel gráfico incluso) | ≤ 85 MiB | 64,4 MiB (`cca165a`) |
 | Imagem de contêiner mínima (`docker-min`) | ≤ 6 MB | 2,9 MB (Alpine 3.22: 8,6 MB) |
 | Imagem de contêiner com `apk`+`lang` (`docker`) | ≤ 15 MB | 12 MB (era 19 MB) |
-| Server instalado, RAM ociosa | ≤ 32 MB | 16 MB |
-| Desktop com sessão, RAM em uso | ≤ 160 MB | ~100 MB |
-| Server, boot até o login | ≤ 10 s (KVM) | a medir em KVM; smoke boot em TCG chegou ao assistente em < 70 s |
-| Server, disco instalado | ≤ 150 MB | ~90 MB |
+| Server instalado, RAM ociosa | ≤ 32 MB | 119 MiB (`cca165a`, KVM) |
+| Desktop com sessão, RAM em uso | ≤ 160 MB | 293 MiB (`cca165a`, KVM) |
+| Server, boot até o login | ≤ 10 s (KVM) | 36,6 s (`cca165a`, KVM) |
+| Server, disco instalado | ≤ 150 MB | 201 MiB (`cca165a`, KVM) |
 
 ## Linha de base de segurança (`lange-audit` deve passar)
 
@@ -83,7 +83,53 @@ de consultá-los. As duas edições reproduziram um WAV e capturaram pelo PipeWi
 cerca de cinco segundos de PCM estéreo a 48 kHz. Os WAVs gravados tinham
 1.044.524 bytes no Desktop e 1.077.292 bytes no Gaming.
 Ainda falta testar áudio em hardware físico e confirmar uma transmissão de tela
-com captura de quadros.
+em um aplicativo de uso diário.
+
+Em 2026-11-30, o `lang 0.2.0` das três ISOs `cca165a` tinha o mesmo SHA-256 e passou
+na suíte TUF local com chaves descartáveis. No Server instalado, um canal `file://`
+rejeitou raiz expirada, timestamp com assinatura inválida e pacote adulterado.
+A versão 1.0 de um pacote de teste foi atualizada para 2.0. Após interromper a
+atualização seguinte durante o registro no apk, o reboot manteve a 3.0. O comando
+`lang rollback` restaurou a 2.0 no arquivo, no banco do `lang` e no registro do apk.
+Um kernel de teste inválido falhou no GRUB. A escolha manual de `(previous)`
+iniciou o kernel 6.18.55 e o `lange-audit` passou. O `lange-update-grub` gerou o
+menu, mas retornou código 1 com Secure Boot desativado.
+
+Em QEMU/KVM com OVMF, o disco LUKS2 da ISO Server pôde ser desbloqueado após
+reiniciar e a UKI assinada iniciou com Secure Boot ativo. Com as chaves ainda
+enroladas, o firmware rejeitou a substituição da UKI por um binário EFI sem
+assinatura. Limpar as chaves exibiu o alerta de Secure Boot desativado no login.
+A instalação da stack `secureboot` deixou `/usr/bin/mount` com setuid e o
+`lange-audit` retornou código 1 por esse motivo.
+
+O pacote `base-system 0.36` corrige os códigos de saída do atualizador e remove
+o setuid do `mount` instalado como dependência do `efitools`. Em cópias das VMs,
+os arquivos do pacote 0.36 foram validados em GRUB sem Secure Boot, na instalação
+da stack `secureboot` e na reinstalação do `mount` pelo apk. Após assinar a UKI
+e reiniciar a VM cifrada, o `lange-audit` retornou 0 com Secure Boot e LUKS2 ativos.
+
+Na rede privada de duas VMs QEMU, o Server respondeu na porta 22 com Dropbear.
+A porta 8080 não respondeu à segunda VM, embora o servidor HTTP de teste
+respondesse localmente. O Desktop recebeu um quadro pelo ScreenCast após a
+seleção manual do monitor. O áudio com HDA e 4 GiB passou no QEMU e travou no
+VirtualBox 7.2.6 no mesmo host. Um conflito de VT-x com outro processo QEMU
+interrompeu a comparação com `position_fix=1` no VirtualBox. No Gaming, o
+OpenTTD 15.3 para Windows abriu
+o menu via Proton Experimental, executado no sandbox do Steam Flatpak com
+renderização por software. O lançamento foi feito pela linha de comando.
+
+Cada edição foi medida em três boots sequenciais no QEMU/KVM com OVMF,
+dois vCPUs, disco `qcow2` e duas interfaces virtuais com NAT. O tempo vai do
+início da VM ao prompt no console serial. A RAM é `MemTotal - MemAvailable`,
+medida após 15 s de repouso, com a sessão gráfica aberta no Desktop e Gaming.
+O disco é o espaço usado na raiz conforme `df -Pk`. A Steam Flatpak estava
+instalada no Gaming, sem jogos instalados no disco medido.
+
+| Edição | Boot até o login | RAM | Disco |
+|---|---:|---:|---:|
+| Server | 36,6 s | 119 MiB | 201 MiB |
+| Desktop | 37,8 s | 293 MiB | 698 MiB |
+| Gaming | 36,7 s | 301 MiB | 5,14 GiB |
 
 Os itens abaixo impedem uma release estável. Formatação, Clippy, testes do núcleo, consulta RustSec e builds
 independentes foram executados em CI em 2026-10-08. Itens que exigem chave de produção, canais hospedados ou

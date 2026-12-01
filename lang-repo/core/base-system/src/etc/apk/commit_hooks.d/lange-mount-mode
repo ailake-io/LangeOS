@@ -1,0 +1,7 @@
+#!/bin/sh
+# efitools needs util-linux mount, but Secure Boot operations run as root.
+[ "$1" = post-commit ] || exit 0
+mount_bin=/usr/bin/mount
+if [ -x /usr/bin/efi-updatevar ] && [ -f "$mount_bin" ] && [ ! -L "$mount_bin" ] && [ -u "$mount_bin" ]; then
+    chmod u-s "$mount_bin"
+fi

@@ -1,47 +1,63 @@
 #!/bin/sh
 # lange-update: check for updates, let you choose what to install, install it, refresh the boot menu.
 #   lange-update                 interactive: lang packages (you pick), then Alpine (apk) packages
-#   lange-update --check         only report (exit 2 = SECURITY updates pending, 1 = other updates, 0 = none)
+#   lange-update --check         report (2 = security updates, 1 = other updates, 0 = none, 3 = refresh/list error)
 #   lange-update --sync-only     refresh the update index (used by the daily cron job)
 #   lange-update --security      install only the security updates, no questions
 #   lange-update [lang upgrade options]   e.g. lange-update zlib openssl   |  --all  |  --except lang
 [ "$(id -u)" = 0 ] || { echo "run as root: doas lange-update"; exit 2; }
 URL=$(sed -n 's/^[[:space:]]*url[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' /etc/lang/lang.toml 2>/dev/null | head -n1)
 red() { printf '\033[1;31m%s\033[0m\n' "$*"; }
+status=0
+failed() {
+    [ "$status" -ne 0 ] || status=$1
+    printf 'lange-update: %s (exit %s)\n' "$2" "$1" >&2
+}
 
 case "$1" in
-    --sync-only) [ -n "$URL" ] || exit 0; lang sync >/dev/null 2>&1; exit 0 ;;
+    --sync-only) [ -n "$URL" ] || exit 0; exec lang sync >/dev/null ;;
     --check)
-        [ -n "$URL" ] && lang sync >/dev/null 2>&1
-        [ -n "$URL" ] && { lang upgrade --check; rc=$?; } || rc=0
-        n=$(apk list -u 2>/dev/null | wc -l)
-        [ "$n" -gt 0 ] && echo "$n Alpine (apk) package update(s) available: lange-update"
+        rc=0
+        if [ -n "$URL" ]; then
+            lang sync >/dev/null || failed "$?" "could not refresh the update repository"
+            lang upgrade --check || rc=$?
+        fi
+        list=$(apk list -u) || { failed "$?" "could not list Alpine updates"; exit 3; }
+        if [ -n "$list" ]; then
+            n=$(printf '%s\n' "$list" | wc -l)
+            echo "$n Alpine (apk) package update(s) available: lange-update"
+            [ "$rc" -ne 0 ] || rc=1
+        fi
+        [ "$status" -eq 0 ] || exit 3
         exit $rc ;;
 esac
 
 if [ -n "$URL" ]; then
-    lang sync || { echo "could not reach the update repository (continuing with the last known index)"; }
-    lang upgrade "$@"
+    lang sync || failed "$?" "could not refresh the update repository; trying the last known index"
+    lang upgrade "$@" || failed "$?" "lang upgrade failed"
 else
     echo "No update repository configured: set [update] url in /etc/lang/lang.toml to enable lang updates."
 fi
 
 # Alpine packages (apk): same freedom to choose
 if [ "$1" != "--security" ]; then
-    apk update >/dev/null 2>&1
-    list=$(apk list -u 2>/dev/null)
+    apk update >/dev/null || failed "$?" "could not refresh Alpine indexes"
+    list=$(apk list -u) || { failed "$?" "could not list Alpine updates"; list=; }
     if [ -n "$list" ]; then
         echo; echo "Alpine (apk) updates:"; echo "$list" | sed 's/^/  /'
         printf 'Install [a]ll, [n]one, or package names separated by spaces [n]: '; read -r ans
         case "$ans" in
-            a|all) apk upgrade ;;
+            a|all) apk upgrade || failed "$?" "apk upgrade failed" ;;
             ''|n|none) ;;
-            *) apk add -u $ans ;;
+            *) apk add -u $ans || failed "$?" "apk could not upgrade the selected packages" ;;
         esac
     fi
 fi
 
 # the boot menu must offer the newest kernel (and keep the previous one as a fallback)
-lange-update-grub >/dev/null 2>&1
-if [ -e /run/reboot-required ]; then red "A new kernel was installed: reboot to use it (the previous kernel stays in the boot menu)."; fi
-exit 0
+if lange-update-grub >/dev/null; then
+    if [ -e /run/reboot-required ]; then red "A new kernel was installed: reboot to use it (the previous kernel stays in the boot menu)."; fi
+else
+    failed "$?" "could not refresh the boot menu; resolve this before rebooting"
+fi
+exit "$status"

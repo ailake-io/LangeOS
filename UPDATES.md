@@ -98,6 +98,14 @@ keyring anterior e verificando que o novo quórum assina o índice publicado ant
 O índice é atualizado todo dia por cron (`lange-update --sync-only`) só para anunciar; **nada é instalado
 sozinho**.
 
+`lange-update --sync-only` retorna erro quando a consulta ao canal falha. A
+execução normal ainda pode usar o índice em cache se o cliente o aceitar, mas
+retorna um código diferente de zero se alguma etapa falhar. Se a atualização
+do menu de boot falhar, resolva o erro antes de reiniciar. Em `--check`, os
+códigos 0, 1 e 2 indicam, respectivamente, nenhuma atualização, atualizações
+comuns e atualizações de segurança. O código 3 indica falha ao consultar o canal
+ou listar as atualizações Alpine.
+
 ## Liberdade do usuário
 
 ```

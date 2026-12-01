@@ -11,3 +11,6 @@ The kernel, the initramfs and the command line are all inside the signed image. 
 decides who can clear the keys) and encrypt the root (lange-install --encrypt).
 With an encrypted root and a TPM 2.0:  doas lange-secureboot tpm-seal   (the disk opens by itself while Secure Boot
 is unchanged; the passphrase stays valid; undo with tpm-forget)."
+post() {
+    /etc/apk/commit_hooks.d/lange-mount-mode post-commit || die "could not remove setuid from mount"
+}
