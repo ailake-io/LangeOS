@@ -10,6 +10,8 @@ sed "s|/etc/lang/lang.toml|$T/lang.toml|g; s|/run/reboot-required|$T/reboot-requ
     "$SRC/usr/sbin/lange-update" > "$T/update"
 sed "s|/boot|$T/root/boot|g; s|/lib/modules|$T/root/lib/modules|g; s|/etc/lange/secureboot|$T/root/etc/lange/secureboot|g; s|/proc/cmdline|$T/cmdline|g" \
     "$SRC/usr/sbin/lange-update-grub" > "$T/grub"
+sed "s|/boot|$T/root/boot|g; s|/etc/lange/secureboot|$T/root/etc/lange/secureboot|g; s|/proc/cmdline|$T/cmdline|g" \
+    "$SRC/usr/sbin/lange-boot-confirm" > "$T/confirm"
 sed "s|/usr/bin|$T/root/usr/bin|g" "$SRC/etc/apk/commit_hooks.d/lange-mount-mode" > "$T/mount-mode"
 printf 'root=PARTUUID=test rootfstype=ext4 console=ttyS0,115200\n' > "$T/cmdline"
 printf '[update]\nurl = "file:///channel"\n' > "$T/lang.toml"
@@ -21,6 +23,24 @@ export PATH="$T/bin:$PATH"
 cat > "$T/bin/id" <<'EOF'
 #!/bin/sh
 echo 0
+EOF
+cat > "$T/bin/uname" <<'EOF'
+#!/bin/sh
+echo "${RUNNING:-1}"
+EOF
+cat > "$T/bin/grub-editenv" <<'EOF'
+#!/bin/sh
+file=$1
+case "$2" in
+    create) touch "$file" ;;
+    list) cat "$file" ;;
+    set)
+        shift 2
+        for pair do
+            sed -i "/^${pair%%=*}=/d" "$file"
+            printf '%s\n' "$pair" >> "$file"
+        done ;;
+esac
 EOF
 cat > "$T/bin/lang" <<'EOF'
 #!/bin/sh
@@ -90,6 +110,22 @@ expect_status 3 env APK_LIST_RC=8 sh "$T/update" --check
 expect_status 3 env SYNC_RC=8 sh "$T/update" --check
 
 expect_status 0 sh "$T/grub"
+envfile="$T/root/boot/grub/grubenv"
+grep -Fxq 'lange_confirmed=lange-1' "$envfile"
+grep -Fxq 'lange_next=lange-2' "$envfile"
+grep -q 'if save_env lange_next; then' "$T/root/boot/grub/grub.cfg"
+if command -v grub-script-check >/dev/null 2>&1; then
+    expect_status 0 grub-script-check "$T/root/boot/grub/grub.cfg"
+fi
+grub-editenv "$envfile" set lange_next=
+expect_status 0 sh "$T/grub"
+grep -Fxq 'lange_next=' "$envfile"
+expect_status 0 env RUNNING=2 sh "$T/confirm"
+grep -Fxq 'lange_confirmed=lange-1' "$envfile"
+printf 'root=PARTUUID=test lange.boot_trial=1\n' > "$T/cmdline"
+expect_status 1 sh "$T/confirm"
+expect_status 0 env RUNNING=2 sh "$T/confirm"
+grep -Fxq 'lange_confirmed=lange-2' "$envfile"
 grep -q '1 (previous)' "$T/root/boot/grub/grub.cfg"
 cp "$T/root/boot/grub/grub.cfg" "$T/previous-grub"
 expect_status 13 env MV_FAIL=1 sh "$T/grub"
@@ -97,11 +133,13 @@ cmp "$T/previous-grub" "$T/root/boot/grub/grub.cfg"
 test -z "$(find "$T/root/boot/grub" -name 'grub.cfg.*' -print)"
 expect_status 2 sh "$T/grub" --keep 0
 test -f "$T/root/boot/vmlinuz-1"
-touch "$T/root/etc/lange/secureboot/enabled"
+touch "$T/root/etc/lange/secureboot/enabled" "$T/root/boot/vmlinuz-3"
 expect_status 10 env SIGN_RC=10 sh "$T/grub" --keep 1
 test -f "$T/root/boot/vmlinuz-1"
 expect_status 0 sh "$T/grub" --keep 1
-test ! -e "$T/root/boot/vmlinuz-1"
+grep -Fxq 'secureboot schedule 3 1' "$EVENTS"
+test -f "$T/root/boot/vmlinuz-1"
+test ! -e "$T/root/boot/vmlinuz-2"
 
 MOUNT="$T/root/usr/bin/mount"
 touch "$MOUNT"

@@ -1400,6 +1400,22 @@ fn sync_package_paths<'a>(
     Ok(())
 }
 
+// The bootloader can fall back only while the old versioned kernel artifacts
+// remain available. The boot menu owns pruning after it selects the fallback.
+fn kernel_artifact(path: &str, release: &str) -> bool {
+    let matches = |prefix: &str| path.strip_prefix(prefix) == Some(release);
+    let in_modules = |prefix: &str| {
+        path.strip_prefix(prefix)
+            .and_then(|suffix| suffix.split('/').next())
+            == Some(release)
+    };
+    matches("/boot/vmlinuz-")
+        || matches("/boot/System.map-")
+        || matches("/boot/config-")
+        || in_modules("/lib/modules/")
+        || in_modules("/usr/lib/modules/")
+}
+
 fn install_package_checked(
     root: &Path,
     pkgfile: &Path,
@@ -1515,9 +1531,24 @@ fn install_package_checked(
                 }
             }
         }
+        let mut retired_kernels = Vec::new();
+        if matches!(name.as_str(), "linux-kernel" | "linux-kernel-ui") {
+            retired_kernels.extend(o.files.iter().filter_map(|file| {
+                if now.contains(file.path.as_str()) {
+                    return None;
+                }
+                file.path.strip_prefix("/boot/vmlinuz-")
+            }));
+        }
         let mut dirs = Vec::new();
         for f in &o.files {
-            if now.contains(f.path.as_str()) || others.contains(&f.path) || kept.contains(&f.path) {
+            if now.contains(f.path.as_str())
+                || others.contains(&f.path)
+                || kept.contains(&f.path)
+                || retired_kernels
+                    .iter()
+                    .any(|release| kernel_artifact(&f.path, release))
+            {
                 continue;
             }
             let rel = Path::new(f.path.trim_start_matches('/'));
@@ -2064,6 +2095,69 @@ mod tests {
             std::fs::read_to_string(root.join("etc/demo.conf")).unwrap(),
             "user edited\n"
         );
+    }
+
+    #[test]
+    fn x86_kernel_upgrade_retains_the_previous_boot_files_and_modules() {
+        let name = "linux-kernel";
+        let old_paths = [
+            "boot/vmlinuz-6.1",
+            "boot/System.map-6.1",
+            "boot/config-6.1",
+            "usr/lib/modules/6.1/kernel/old.ko",
+        ];
+        let new_paths = ["boot/vmlinuz-6.2", "usr/lib/modules/6.2/kernel/new.ko"];
+        let fixture = |tag, version: &str, paths: &[&str]| {
+            let root = binpkg::tests::demo_root(tag, version);
+            let mut meta = db::get(&root, "demo").unwrap().unwrap().meta;
+            meta.name = name.into();
+            let recipe = root.join("kernel-recipe.toml");
+            std::fs::write(
+                &recipe,
+                format!("[package]\nname=\"{name}\"\nversion=\"{version}\"\ndescription=\"test\"\nlicense=\"MIT\"\n[build]\nsteps=[\"true\"]\n"),
+            ).unwrap();
+            let mut files = std::collections::BTreeMap::new();
+            for path in paths {
+                let disk = root.join(path);
+                std::fs::create_dir_all(disk.parent().unwrap()).unwrap();
+                std::fs::write(&disk, path).unwrap();
+                files.insert(
+                    format!("/{path}"),
+                    db::FileKind::File {
+                        sha256: fetch::sha256_file(&disk).unwrap(),
+                    },
+                );
+                for dir in Path::new(path)
+                    .ancestors()
+                    .skip(1)
+                    .filter(|dir| !dir.as_os_str().is_empty())
+                {
+                    files.insert(format!("/{}", dir.display()), db::FileKind::Dir);
+                }
+            }
+            let files = files
+                .into_iter()
+                .map(|(path, kind)| db::FileEntry { path, kind })
+                .collect::<Vec<_>>();
+            db::record_install(&root, &recipe, &meta, &files).unwrap();
+            root
+        };
+
+        let root = fixture(
+            "kernel-up-old",
+            "6.1",
+            &[&old_paths[..], &["usr/bin/old-kernel-tool"]].concat(),
+        );
+        let newroot = fixture("kernel-up-new", "6.2", &new_paths);
+        let pkg = binpkg::pack(&newroot, name, &newroot.join("packages")).unwrap();
+        install_package(&root, &pkg, None).unwrap();
+        for path in old_paths.into_iter().chain(new_paths) {
+            assert_eq!(std::fs::read_to_string(root.join(path)).unwrap(), path);
+        }
+        assert!(!root.join("usr/bin/old-kernel-tool").exists());
+        assert_eq!(db::get(&root, name).unwrap().unwrap().meta.version, "6.2");
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(newroot).unwrap();
     }
 
     #[test]

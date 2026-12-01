@@ -1,0 +1,19 @@
+#!/bin/sh
+# Confirm a trial kernel after local update recovery and OpenRC startup.
+set -e
+[ "$(id -u)" = 0 ] || exit 2
+if [ -e /etc/lange/secureboot/enabled ]; then
+    exec lange-secureboot confirm-trial
+fi
+if ! grep -Eq '(^| )lange\.boot_trial=1( |$)' /proc/cmdline; then exit 0; fi
+version=$(uname -r)
+case "$version" in ''|.|..|*[!A-Za-z0-9._+-]*) exit 1 ;; esac
+env=/boot/grub/grubenv
+variables=$(grub-editenv "$env" list)
+if ! printf '%s\n' "$variables" | grep -Fxq "lange_scheduled=lange-$version"; then
+    echo "the running kernel does not match the scheduled trial" >&2
+    exit 1
+fi
+grub-editenv "$env" set "lange_confirmed=lange-$version"
+sync
+echo "confirmed kernel $version"

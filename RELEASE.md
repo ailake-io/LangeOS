@@ -113,8 +113,17 @@ foi validada com `lang 0.2.1` e o serviço OpenRC do `base-system 0.37` em uma
 cópia da edição Server. A atualização de 2.0 para 3.0 foi interrompida após
 gravar os arquivos e antes de concluir o registro no apk. No reboot com o
 canal indisponível, o serviço restaurou 2.0 no arquivo e nos dois bancos
-sem intervenção. O `lange-audit` passou. Kernels instalados por completo que
-falham durante o boot ainda exigem a seleção da versão anterior no menu.
+sem intervenção. O `lange-audit` passou.
+
+O boot de tentativa do `base-system 0.38` foi exercitado em cópias da edição
+Server no QEMU/KVM, com GRUB em BIOS e UEFI e com Secure Boot e LUKS2. O
+kernel 6.18.55-ui foi confirmado pelo OpenRC e voltou a iniciar como padrão.
+Ao agendar um kernel inválido, o GRUB reiniciou com a versão confirmada.
+Com Secure Boot, o firmware travou ao carregar a UKI de teste. Após reiniciar
+a VM, a UKI confirmada abriu o volume LUKS2 e o `lange-secureboot check`
+retornou 0. Reexecutar o atualizador manteve a tentativa inválida desarmada.
+O teste de atualização binária do `lang 0.2.2` verificou que a troca de pacote
+preserva o kernel e os módulos anteriores.
 
 Na rede privada de duas VMs QEMU, o Server respondeu na porta 22 com Dropbear.
 A porta 8080 não respondeu à segunda VM, embora o servidor HTTP de teste

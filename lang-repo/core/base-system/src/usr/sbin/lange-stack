@@ -89,7 +89,12 @@ cmd_install() {
             todo=; for p in $LANG_PKGS; do lang list 2>/dev/null | grep -q "^$p-[0-9]" || todo="$todo $p"; done
             if [ -n "$todo" ]; then
                 lang get $todo || die "could not fetch$todo from the update repository (set [update] url in /etc/lang/lang.toml and run: lang sync)"
-                case "$todo" in *linux-kernel*) lange-update-grub >/dev/null 2>&1; red "A new kernel was installed: reboot to use it." ;; esac
+                case "$todo" in
+                    *linux-kernel*)
+                        lange-update-grub || die "could not refresh the boot menu; resolve this before rebooting"
+                        red "A new kernel was installed: reboot to use it for a trial."
+                        ;;
+                esac
             fi
         fi
         for s in $SERVICES; do enable_svc "$s"; done

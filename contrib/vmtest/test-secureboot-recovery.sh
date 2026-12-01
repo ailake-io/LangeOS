@@ -57,9 +57,19 @@ if [ "${1:-}" = -c ]; then
     n=$((n + 1)); echo "$n" > "$TEST_ROOT/create-count"
     echo "create $n" >> "$TEST_ROOT/events"
     [ "${FAIL_CREATE_AT:-}" != "$n" ] || exit 1
+elif [ "${1:-}" = -C ]; then
+    while [ "$1" != -L ]; do shift; done
+    echo "create-only" >> "$TEST_ROOT/events"
+    printf 'BootOrder: 0001\nBoot0001* LangeOS 6.2.0\nBoot0003* %s\tHD(mock)\n' "$2"
+elif [ "${1:-}" = -n ]; then
+    echo "boot-next $2" >> "$TEST_ROOT/events"
+    [ "${ARM_FAIL:-0}" = 0 ] || exit 1
 elif [ "${1:-}" = -B ]; then
     echo "delete $3" >> "$TEST_ROOT/events"
     [ "${FAIL_DELETE:-}" != "$3" ] || exit 1
+elif [ "${SCHEDULE_TEST:-0}" = 1 ]; then
+    printf '%s\n' 'BootCurrent: 0001' 'BootOrder: 0001' 'Boot0001* LangeOS 6.2.0'
+    [ "${FOREIGN_NEXT:-0}" = 0 ] || printf '%s\n' 'BootNext: 0009'
 else
     printf '%s\n' 'Boot0001* LangeOS old-one' 'Boot0002 LangeOS old-two'
 fi
@@ -104,12 +114,14 @@ printf 'cryptroot\n' > "$CRYPT"
 printf key > "$TPMD/seal.pub"
 printf key > "$TPMD/seal.priv"
 state() { return 0; }
+check() { return 0; }
 esp_rw() { :; }
 esp_ro() { echo esp-ro >> "$TEST_ROOT/events"; }
 build_uki() { printf signed > "$2"; echo "build $(basename "$2")" >> "$TEST_ROOT/events"; }
 sbverify() { echo "verify $3" >> "$TEST_ROOT/events"; return 0; }
 case "$1" in
     publish) publish ;;
+    schedule) touch "$D/enabled"; SCHEDULE_TEST=1; export SCHEDULE_TEST; schedule 6.2.1 6.2.0 ;;
     forget) tpm_forget ;;
 esac
 EOF
@@ -151,6 +163,25 @@ grep -q 'could not create the boot entry' "$T/publish-create-fails.out" || fail 
 ! grep -q '^delete ' "$TEST_ROOT/events" || fail "old firmware entry was deleted after partial replacement"
 [ -e "$TEST_ROOT/esp/EFI/LangeOS/langeos-old.efi" ] || fail "old UKI was deleted after partial replacement"
 
+# Arm the verified image only after the journal is durable, preserving BootOrder.
+new_case trial
+run_case schedule > "$T/trial.out" 2>&1 || { cat "$T/trial.out"; fail "could not schedule trial"; }
+grep -Eq '^6\.2\.1 6\.2\.0 0003 langeos-6\.2\.1-.+\.efi$' "$TEST_ROOT/etc/lange/secureboot/trial" || fail "trial record did not match the EFI entry"
+awk '/^verify / { verified=1 } /^sync$/ { if (verified) synced=1 } /^create-only$/ { if (!synced) exit 1; created=1; synced=0 } /^boot-next 0003$/ { if (!created || !synced) exit 1; armed=1 } END { if (!armed) exit 1 }' "$TEST_ROOT/events" || fail "trial was armed before verification and sync"
+run_case schedule > "$T/trial-retry.out" 2>&1 || fail "consumed trial should leave the default intact"
+[ "$(grep -c '^boot-next ' "$TEST_ROOT/events")" = 1 ] || fail "the same kernel was scheduled twice"
+
+new_case foreign-next
+if FOREIGN_NEXT=1 run_case schedule > "$T/foreign-next.out" 2>&1; then fail "foreign BootNext was ignored"; fi
+[ ! -e "$TEST_ROOT/etc/lange/secureboot/trial" ] || fail "foreign BootNext did not prevent a trial"
+! grep -q '^create-only$' "$TEST_ROOT/events" || fail "changed firmware entries with foreign BootNext"
+
+new_case arm-failure
+if ARM_FAIL=1 run_case schedule > "$T/arm-failure.out" 2>&1; then fail "firmware arming failure was ignored"; fi
+[ ! -e "$TEST_ROOT/etc/lange/secureboot/trial" ] || fail "an unarmed trial blocked retry"
+grep -Fxq 'delete 0003' "$TEST_ROOT/events" || fail "failed trial entry was not removed"
+run_case schedule > "$T/arm-retry.out" 2>&1 || fail "failed firmware arming could not be retried"
+
 # TPM forget: unseal or LUKS-slot removal failures must preserve TPM blobs; LUKS removal must not run on unseal failure.
 new_case tpm-unseal-fails
 if FAIL_UNSEAL_STAGE=unseal run_case forget > "$T/tpm-unseal-fails.out" 2>&1; then fail "unseal failure was ignored"; fi
@@ -162,4 +193,4 @@ if FAIL_LUKS_REMOVE=1 run_case forget > "$T/tpm-luks-fails.out" 2>&1; then fail 
 [ -e "$TEST_ROOT/etc/lange/tpm/seal.pub" ] && [ -e "$TEST_ROOT/etc/lange/tpm/seal.priv" ] || fail "TPM blobs were removed after LUKS removal failure"
 grep -q 'luksRemoveKey' "$TEST_ROOT/events" || fail "LUKS key removal was not attempted"
 
-echo "Secure Boot recovery mocks: 5 scenarios passed"
+echo "Secure Boot recovery mocks: 8 scenarios passed"

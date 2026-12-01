@@ -3,7 +3,7 @@
 #   lange-secureboot status    Secure Boot / Setup Mode state, signed images, firmware boot entries
 #   lange-secureboot enable    create keys, build + sign the boot images, enroll the keys (firmware in Setup Mode);
 #                              refuses an unencrypted root unless you add --allow-unencrypted-root
-#   lange-secureboot sign      rebuild and re-sign the boot images (run after a kernel update; lange-update-grub does it)
+#   lange-secureboot sign      rebuild and re-sign the confirmed boot images
 #   lange-secureboot tpm-seal  (encrypted root + TPM 2.0) unlock the disk by itself while Secure Boot state is unchanged
 #   lange-secureboot tpm-forget undo tpm-seal
 #   lange-secureboot check     exit 1 and warn when Secure Boot was switched off or its keys were cleared (runs at every boot)
@@ -77,7 +77,8 @@ build_uki() {
     [ -e "$BOOT/initramfs-$v.img" ] && set -- "$@" --add-section ".initrd=$BOOT/initramfs-$v.img" --change-section-vma ".initrd=$(printf '0x%x' "$pos")"
     objcopy "$@" "$STUB" "$t/uki.efi" || { rm -rf "$t"; die "objcopy failed for $v"; }
     sbsign --key "$D/db.key" --cert "$D/db.crt" --output "$out.new" "$t/uki.efi" >/dev/null 2>&1 || { rm -rf "$t" "$out.new"; die "could not sign the image for $v"; }
-    mv "$out.new" "$out"; rm -rf "$t"
+    mv "$out.new" "$out" || { rm -rf "$t" "$out.new"; die "could not install the image for $v"; }
+    rm -rf "$t"
 }
 # The command line is signed for good, so it must never come from an unverified source: it is read from
 # /etc/lange/cmdline (written by lange-install on the root filesystem), not from the running command line, which
@@ -99,16 +100,8 @@ clean_cmdline() {
     [ -z "$dropped" ] || echo "lange-secureboot: NOT signing these kernel arguments (LangeOS did not set them):$dropped" >&2
     echo $out
 }
-# build the two newest UKIs and point the firmware at them
-publish() {
-    need efibootmgr
-    mountpoint -q "$ESP_MOUNT" || die "$ESP_MOUNT is not mounted"
-    state >/dev/null || die "boot in UEFI mode first"
-    set -- $(ls "$BOOT"/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V -r | head -n 2)
-    [ $# -gt 0 ] || die "no kernels in /boot"
-    esp_rw
-    mkdir -p "$ESPD"
-    # the command line comes from the running system, filtered (see clean_cmdline)
+kernel_cmdline() {
+    local base
     if [ -r /etc/lange/cmdline ]; then
         base=$(clean_cmdline "$(cat /etc/lange/cmdline)")   # written by lange-install, on the root filesystem
     else   # installs made before this file existed: the running command line, filtered, and you are told
@@ -117,8 +110,136 @@ publish() {
         [ -n "$LANGE_CMDLINE_OK" ] || die "refusing to sign a command line that was not set by the installer (re-run with LANGE_CMDLINE_OK=1 after checking it, or write it to /etc/lange/cmdline)"
     fi
     [ -r /etc/lange/cmdline.extra ] && base="$base $(tr '\n' ' ' < /etc/lange/cmdline.extra | sed 's/ *$//')"
-    src=$(awk -v esp="$ESP_MOUNT" '$2==esp {print $1}' /proc/mounts | head -n1); sb=$(basename "$src")
-    part=$(cat "/sys/class/block/$sb/partition"); disk=/dev/$(basename "$(readlink -f "/sys/class/block/$sb/..")")
+    printf '%s\n' "$base"
+}
+esp_device() {
+    local src block
+    src=$(awk -v esp="$ESP_MOUNT" '$2==esp {print $1; exit}' /proc/mounts)
+    block=$(basename "$src")
+    part=$(cat "/sys/class/block/$block/partition") || die "cannot identify the EFI partition"
+    disk=/dev/$(basename "$(readlink -f "/sys/class/block/$block/..")")
+}
+valid_version() {
+    case "$1" in ''|.|..|*[!A-Za-z0-9._+-]*) return 1 ;; esac
+}
+read_trial() {
+    read -r target previous entry image < "$D/trial" || die "cannot read the kernel trial record"
+    valid_version "$target" && valid_version "$previous" || die "invalid kernel trial versions"
+    case "$entry" in [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]) ;; *) die "invalid kernel trial boot entry" ;; esac
+    case "$image" in "langeos-$target-"*.efi) ;; *) die "invalid kernel trial image" ;; esac
+    case "$image" in *[!A-Za-z0-9._+-]*) die "invalid kernel trial image" ;; esac
+}
+boot_entry() {
+    printf '%s\n' "$1" | awk -v id="Boot$2" '$1 == id || $1 == id "*" {sub(/^[^ ]+ +/, ""); sub(/\t.*/, ""); print; exit}'
+}
+schedule() {
+    local candidate="$1" running="$2" firmware order pending current base disk part label new_image new_entry record
+    local target previous entry image
+    [ -e "$D/enabled" ] || die "Secure Boot is not configured"
+    valid_version "$candidate" && valid_version "$running" || die "invalid kernel trial versions"
+    [ "$candidate" != "$running" ] || return 0
+    need efibootmgr sbverify
+    (check --quiet) || die "Secure Boot and the LangeOS keys must be active"
+    mountpoint -q "$ESP_MOUNT" || die "$ESP_MOUNT is not mounted"
+    firmware=$(efibootmgr) || die "cannot read the firmware boot entries"
+    order=$(printf '%s\n' "$firmware" | sed -n 's/^BootOrder: //p')
+    pending=$(printf '%s\n' "$firmware" | sed -n 's/^BootNext: //p')
+    current=$(printf '%s\n' "$firmware" | sed -n 's/^BootCurrent: //p')
+    [ "$(boot_entry "$firmware" "${order%%,*}")" = "LangeOS $running" ] || die "the running kernel is not the default LangeOS firmware entry"
+    if [ -e "$D/trial" ]; then
+        read_trial
+        if [ "$candidate" = "$target" ]; then
+            echo "kernel $candidate already scheduled or attempted"
+            return 0
+        fi
+    fi
+    [ -z "$pending" ] || die "a firmware boot is already scheduled; leaving BootNext unchanged"
+    base=$(kernel_cmdline) || exit 1
+    esp_device
+    esp_rw
+    mkdir -p "$ESPD" || die "cannot create the EFI image directory"
+    new_image="langeos-$candidate-$(date +%s)-$$.efi"
+    label="LangeOS trial $candidate ${new_image%.efi}"
+    (build_uki "$candidate" "$ESPD/$new_image" "$base panic=15") || die "could not build the trial image"
+    sbverify --cert "$D/db.crt" "$ESPD/$new_image" >/dev/null 2>&1 || die "trial image failed signature verification"
+    sync
+    # --create-only leaves BootOrder untouched. The firmware consumes BootNext before loading the image.
+    firmware=$(efibootmgr -C -d "$disk" -p "$part" -L "$label" -l '\EFI\LangeOS\'"$new_image") || die "could not create the trial boot entry"
+    new_entry=$(printf '%s\n' "$firmware" | awk -v label="$label" '{id=$1; sub(/^[^ ]+ +/, ""); sub(/\t.*/, ""); if ($0 == label) {sub(/^Boot/, "", id); sub(/\*$/, "", id); print id}}')
+    case "$new_entry" in [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]) ;; *) die "could not identify the trial boot entry" ;; esac
+    record=$(mktemp "$D/trial.XXXXXX") || die "cannot write the kernel trial record"
+    if ! printf '%s %s %s %s\n' "$candidate" "$running" "$new_entry" "$new_image" > "$record"; then
+        rm -f "$record"
+        die "cannot write the kernel trial record"
+    fi
+    # Save the journal before arming NVRAM. If arming fails, the current default still boots.
+    if ! mv "$record" "$D/trial"; then
+        rm -f "$record"
+        die "cannot publish the kernel trial record"
+    fi
+    sync
+    if ! efibootmgr -n "$new_entry" >/dev/null; then
+        # If firmware can confirm the trial was never armed, let a later run retry it.
+        if firmware=$(efibootmgr) && ! printf '%s\n' "$firmware" | grep -Fixq "BootNext: $new_entry"; then
+            if [ -n "$entry" ]; then
+                (umask 077; printf '%s %s %s %s\n' "$target" "$previous" "$entry" "$image" > "$record") &&
+                    mv "$record" "$D/trial" || die "could not restore the previous kernel trial record"
+            else
+                rm -f "$D/trial" || die "could not clear the unarmed kernel trial record"
+            fi
+            if efibootmgr -B -b "$new_entry" >/dev/null; then rm -f "$ESPD/$new_image"; fi
+            sync
+        fi
+        die "could not schedule the trial in firmware; the existing default was kept"
+    fi
+    # Retire a consumed trial if the entry still belongs to the recorded image.
+    if [ -n "$entry" ] && [ "$entry" != "$current" ]; then
+        case ",$order," in
+            *",$entry,"*) ;;
+            *) if [ "$(boot_entry "$firmware" "$entry")" = "LangeOS trial $target ${image%.efi}" ] &&
+                    efibootmgr -B -b "$entry" >/dev/null; then
+                    rm -f "$ESPD/$image"
+                fi ;;
+        esac
+    fi
+    sync
+    esp_ro
+    echo "scheduled signed kernel $candidate for one boot"
+}
+confirm_trial() {
+    local target previous entry image firmware current
+    [ -e "$D/trial" ] || return 0
+    read_trial
+    [ "$(uname -r)" = "$target" ] || return 0
+    firmware=$(efibootmgr) || die "cannot read the firmware boot entries"
+    current=$(printf '%s\n' "$firmware" | sed -n 's/^BootCurrent: //p')
+    [ "$current" = "$entry" ] || return 0
+    [ "$(boot_entry "$firmware" "$entry")" = "LangeOS trial $target ${image%.efi}" ] || die "the firmware boot entry does not match the kernel trial"
+    (check --quiet) || die "Secure Boot and the LangeOS keys must be active"
+    publish "$target" "$previous" || return 1
+    rm -f "$D/trial" || die "cannot clear the kernel trial record"
+    sync
+    echo "confirmed signed kernel $target"
+}
+# Build confirmed UKIs and point the firmware at them.
+publish() {
+    local base disk part target previous entry image
+    need efibootmgr
+    mountpoint -q "$ESP_MOUNT" || die "$ESP_MOUNT is not mounted"
+    state >/dev/null || die "boot in UEFI mode first"
+    if [ "$#" -eq 0 ]; then
+        if [ -e "$D/trial" ]; then
+            read_trial
+            set -- "$previous"
+        else
+            set -- $(ls "$BOOT"/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V -r | head -n 2)
+        fi
+    fi
+    [ $# -gt 0 ] || die "no kernels in /boot"
+    base=$(kernel_cmdline) || exit 1
+    esp_device
+    esp_rw
+    mkdir -p "$ESPD" || die "cannot create the EFI image directory"
     # Keep every working boot entry until all replacement UKIs exist, are signed,
     # durable on the ESP, and have firmware entries of their own.
     old_entries=$(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} LangeOS.*/\1/p')
@@ -126,7 +247,7 @@ publish() {
     list=""; for v in "$@"; do list="$v $list"; done   # oldest first: each new entry goes to the front of the boot order
     keep=""; for v in $list; do
         image="langeos-$v-$generation.efi"
-        build_uki "$v" "$ESPD/$image" "$base"
+        (build_uki "$v" "$ESPD/$image" "$base") || die "could not build the image for $v"
         sbverify --cert "$D/db.crt" "$ESPD/$image" >/dev/null 2>&1 || die "new UKI failed signature verification: $image"
         keep="$keep $image"
     done
@@ -248,8 +369,10 @@ case "$1" in
         root_encrypted || echo "WARNING: the root filesystem is not encrypted; only the boot chain is protected." >&2 ;;
     check) check "$2" ;;
     sign) sign ;;
+    schedule) schedule "$2" "$3" ;;
+    confirm-trial) confirm_trial ;;
     tpm-seal) tpm_seal ;;
     tpm-forget) tpm_forget ;;
-    disable) need efibootmgr; rm -f "$D/enabled" /run/lange-secureboot-alert; command -v rc-update >/dev/null && rc-update del lange-secureboot-check default >/dev/null 2>&1; for e in $(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} LangeOS.*/\1/p'); do efibootmgr -B -b "$e" >/dev/null; done; echo "firmware entries removed: GRUB boots again once Secure Boot is off (firmware menu)." ;;
+    disable) need efibootmgr; rm -f "$D/enabled" "$D/trial" /run/lange-secureboot-alert; command -v rc-update >/dev/null && rc-update del lange-secureboot-check default >/dev/null 2>&1; for e in $(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} LangeOS.*/\1/p'); do efibootmgr -B -b "$e" >/dev/null; done; echo "firmware entries removed: GRUB boots again once Secure Boot is off (firmware menu)." ;;
     *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

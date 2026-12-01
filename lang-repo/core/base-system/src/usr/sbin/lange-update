@@ -58,10 +58,10 @@ if [ "$lang_ok" = 1 ] && [ "$1" != "--security" ]; then
     fi
 fi
 
-# the boot menu must offer the newest kernel (and keep the previous one as a fallback)
+# Schedule one boot of the candidate while keeping the confirmed kernel.
 if [ "$lang_ok" = 1 ]; then
-    if lange-update-grub >/dev/null; then
-        if [ -e /run/reboot-required ]; then red "A new kernel was installed: reboot to use it (the previous kernel stays in the boot menu)."; fi
+    if lange-update-grub; then
+        if [ -e /run/reboot-required ]; then red "A new kernel was installed: reboot to use it for a trial (the confirmed kernel stays available)."; fi
     else
         failed "$?" "could not refresh the boot menu; resolve this before rebooting"
     fi

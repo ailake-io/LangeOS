@@ -126,16 +126,37 @@ pacote já instalado registra a versão anterior antes de alterar o sistema.
 Se a operação for interrompida, o serviço OpenRC `lange-update-recover`
 restaura a versão anterior e os registros do `lang` e do apk na próxima
 inicialização. `doas lang recover` executa a mesma recuperação sem reiniciar.
-O mecanismo usa a cópia local e funciona sem acesso ao canal. A recuperação
-de um kernel que já foi instalado com sucesso e falha ao iniciar continua
-disponível pelo menu de boot.
+O mecanismo usa a cópia local e funciona sem acesso ao canal.
 
 ## Kernel e bootloader
 
-O kernel instala como `/boot/vmlinuz-<versão>` (e `/lib/modules/<versão>`), ao lado dos anteriores.
-`lange-update-grub` escreve o `grub.cfg` com o mais novo como padrão e os anteriores como "(previous)":
-um kernel que não boota nunca deixa a máquina sem saída. Mantém 3 por padrão. Atualização de kernel avisa
-"reboot required" (`/run/reboot-required`).
+Em x86-64, `lang 0.2.2` preserva o kernel e os módulos da versão anterior
+durante a atualização binária. Com `base-system 0.38`, `lange-update-grub`
+agenda uma tentativa para o kernel novo. O serviço OpenRC `lange-boot-confirm`
+só o torna padrão depois que a inicialização alcança o runlevel padrão e o
+serviço de recuperação de pacotes terminou com sucesso.
+
+- Com GRUB, a tentativa só começa depois que o bootloader a consome no
+  `grubenv`. Se não conseguir gravá-lo, o GRUB mantém o kernel confirmado como
+  padrão e oferece os demais no menu. Se o carregamento falhar, o GRUB reinicia
+  com o kernel confirmado. Por padrão são mantidos os três mais recentes, além
+  do kernel confirmado e do kernel em execução, se necessário.
+- Com Secure Boot, a UKI de teste é assinada e agendada em `BootNext`. A
+  ordem de boot permanece a mesma até o sistema confirmar a tentativa.
+  O firmware e as chaves LangeOS devem continuar ativos para a confirmação.
+
+Se um kernel de teste falhar antes da confirmação, o próximo boot usa a
+versão confirmada. O kernel de teste reinicia após 15 segundos em caso de
+*pânico*. Um travamento que não gere pânico ainda pode exigir reinicialização
+manual. A promoção verifica a inicialização do sistema. Os serviços de
+aplicação e a sessão gráfica têm seus próprios testes de saúde.
+
+Para atualizar instalações anteriores por um canal, publique e distribua
+`lang 0.2.2` e `base-system 0.38` antes de ofertar um kernel novo. A
+transição requer uma nova execução de `lang upgrade` com o gerenciador já
+atualizado. Use um `kernelrelease` diferente em cada build de kernel
+publicado, para manter os arquivos da tentativa e da versão de recuperação
+em caminhos distintos.
 
 ## Pacotes Alpine (apk)
 

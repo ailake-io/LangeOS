@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Confirm the running kernel after booting a trial update"
+depend() {
+    need localmount lange-update-recover
+    after "*"
+}
+start() {
+    ebegin "Confirming the LangeOS kernel"
+    local status=0
+    /usr/sbin/lange-boot-confirm || status=$?
+    eend "$status"
+    return "$status"
+}

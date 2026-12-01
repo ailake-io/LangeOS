@@ -1,6 +1,5 @@
 #!/bin/sh
-# lange-update-grub: write /boot/grub/grub.cfg from the kernels in /boot: newest first (default), the
-# previous ones as fallbacks (a kernel that fails to boot never leaves the machine unbootable).
+# lange-update-grub: publish installed kernels and try a new version for one boot.
 # Root device, filesystem and consoles are taken from the running system's command line.
 # usage: lange-update-grub [--keep N]    (older kernels beyond N are removed, default 3)
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 2; }
@@ -8,8 +7,31 @@ set -e
 KEEP=3; [ "$1" = --keep ] && KEEP=$2
 case "$KEEP" in ''|*[!0-9]*) echo "--keep requires a positive kernel count" >&2; exit 2 ;; esac
 [ "$KEEP" -gt 0 ] || { echo "--keep requires a positive kernel count" >&2; exit 2; }
-set -- $(ls /boot/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V -r)
-[ $# -gt 0 ] || { echo "no kernels in /boot"; exit 1; }
+versions=
+for image in /boot/vmlinuz-*; do
+    [ -f "$image" ] || continue
+    version=${image##*/vmlinuz-}
+    case "$version" in ''|.|..|*[!A-Za-z0-9._+-]*) echo "unsupported kernel version: $version" >&2; exit 1 ;; esac
+    versions="$versions $version"
+done
+set -- $(printf '%s\n' $versions | sort -V -r)
+[ $# -gt 0 ] && [ -n "$1" ] || { echo "no kernels in /boot" >&2; exit 1; }
+newest=$1
+running=$(uname -r)
+env=/boot/grub/grubenv
+confirmed=$running; scheduled=; secure=
+[ ! -e /etc/lange/secureboot/enabled ] || secure=1
+if [ -z "$secure" ] && command -v grub-editenv >/dev/null 2>&1; then
+    if [ ! -e "$env" ]; then grub-editenv "$env" create; fi
+    variables=$(grub-editenv "$env" list)
+    saved=$(printf '%s\n' "$variables" | sed -n 's/^lange_confirmed=lange-//p')
+    case " $* " in *" $saved "*) confirmed=$saved ;; esac
+    scheduled=$(printf '%s\n' "$variables" | sed -n 's/^lange_scheduled=//p')
+fi
+case " $* " in
+    *" $confirmed "*) ;;
+    *) echo "the confirmed kernel $confirmed is missing from /boot" >&2; exit 1 ;;
+esac
 ROOT=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^root=//p'); FS=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^rootfstype=//p')
 CONS=$(tr ' ' '\n' < /proc/cmdline | grep '^console=' | tr '\n' ' ')
 [ -n "$ROOT" ] || { echo "cannot read root= from /proc/cmdline"; exit 1; }
@@ -24,22 +46,79 @@ trap 'rm -f "$T"' EXIT
     echo 'serial --unit=0 --speed=115200'
     echo 'terminal_input serial console'
     echo 'terminal_output serial console'
-    echo 'set default=0'
+    printf 'set default="lange-%s"\n' "$confirmed"
     echo 'set timeout=3'
+    if [ -z "$secure" ]; then
+        cat <<'GRUB'
+set lange_trial=
+if [ -s "$prefix/grubenv" ]; then
+    if load_env lange_confirmed lange_next; then
+GRUB
+        n=0
+        for v in "$@"; do
+            n=$((n + 1))
+            if [ "$n" -gt "$KEEP" ] && [ "$v" != "$confirmed" ] && [ "$v" != "$running" ]; then continue; fi
+            printf '        if [ "$lange_confirmed" = "lange-%s" ]; then set default="$lange_confirmed"; fi\n' "$v"
+        done
+        printf '        if [ "$lange_next" = "lange-%s" -a "$lange_next" != "$default" ]; then\n' "$newest"
+        cat <<'GRUB'
+            set lange_trial="$lange_next"
+            set lange_next=
+            if save_env lange_next; then
+                set fallback="$default"
+                set default="$lange_trial"
+            else
+                set lange_trial=
+            fi
+        fi
+    fi
+fi
+GRUB
+    fi
     n=0
     for v in "$@"; do
-        n=$((n + 1)); [ $n -gt $KEEP ] && break
-        title="LangeOS $v"; [ $n -gt 1 ] && title="$title (previous)"
-        printf 'menuentry "%s" {\n    linux /boot/vmlinuz-%s %s\n%s}\n' "$title" "$v" "$OPTS" "${LUKS:+    initrd /boot/initramfs-$v.img
-}"
+        n=$((n + 1))
+        if [ "$n" -gt "$KEEP" ] && [ "$v" != "$confirmed" ] && [ "$v" != "$running" ]; then continue; fi
+        title="LangeOS $v"; [ "$n" -gt 1 ] && title="$title (previous)"
+        printf 'menuentry "%s" --id "lange-%s" {\n' "$title" "$v"
+        if [ -z "$secure" ] && [ "$v" = "$newest" ]; then
+            printf '    if [ "$lange_trial" = "lange-%s" ]; then\n' "$v"
+            printf '        if linux /boot/vmlinuz-%s %s lange.boot_trial=1 panic=15' "$v" "$OPTS"
+            if [ -n "$LUKS" ]; then printf ' && initrd /boot/initramfs-%s.img' "$v"; fi
+            printf '; then boot; fi\n'
+            echo '        echo "Kernel trial failed to load. Restarting with the confirmed kernel."'
+            echo '        reboot'
+            echo '    fi'
+        fi
+        printf '    linux /boot/vmlinuz-%s %s\n' "$v" "$OPTS"
+        if [ -n "$LUKS" ]; then printf '    initrd /boot/initramfs-%s.img\n' "$v"; fi
+        echo '}'
     done
 } > "$T"
 chmod 644 "$T"
 mv "$T" /boot/grub/grub.cfg
 # Keep the fallback kernels on disk if publishing signed boot images fails.
-if [ -e /etc/lange/secureboot/enabled ]; then
-    lange-secureboot sign
+if [ -n "$secure" ]; then
+    lange-secureboot schedule "$newest" "$confirmed"
+elif [ "$newest" != "$confirmed" ]; then
+    command -v grub-editenv >/dev/null 2>&1 || {
+        echo "grub-editenv is unavailable; select kernel $newest manually" >&2
+        exit 1
+    }
+    if [ "lange-$newest" != "$scheduled" ]; then
+        grub-editenv "$env" set "lange_confirmed=lange-$confirmed" "lange_scheduled=lange-$newest" "lange_next=lange-$newest"
+        sync
+        echo "scheduled kernel $newest for one boot"
+    else
+        echo "kernel $newest already scheduled or attempted"
+    fi
 fi
 # prune kernels (and their modules) beyond KEEP
-n=0; for v in "$@"; do n=$((n + 1)); [ $n -le $KEEP ] && continue; rm -f /boot/vmlinuz-$v /boot/initramfs-$v.img /boot/System.map-$v /boot/config-$v; rm -rf /lib/modules/$v; done
+n=0
+for v in "$@"; do
+    n=$((n + 1))
+    if [ "$n" -le "$KEEP" ] || [ "$v" = "$confirmed" ] || [ "$v" = "$running" ]; then continue; fi
+    rm -f "/boot/vmlinuz-$v" "/boot/initramfs-$v.img" "/boot/System.map-$v" "/boot/config-$v"
+    rm -rf "/lib/modules/$v"
+done
 echo "boot menu: $(echo "$@" | cut -d' ' -f1-$KEEP)"
