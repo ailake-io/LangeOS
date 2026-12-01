@@ -22,14 +22,14 @@ pub struct Meta {
     pub reason: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum FileKind {
     File { sha256: String },
     Symlink { target: String },
     Dir,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileEntry {
     pub path: String,
     pub kind: FileKind,
@@ -93,13 +93,20 @@ pub fn record_install(
     Ok(())
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
     let parent = path.parent().context("database path has no parent")?;
+    let permissions = match std::fs::metadata(path) {
+        Ok(metadata) => metadata.permissions(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::Permissions::from_mode(0o666)
+        }
+        Err(error) => return Err(error.into()),
+    };
     let mut file = tempfile::Builder::new()
-        .permissions(std::fs::Permissions::from_mode(0o666))
+        .permissions(permissions)
         .tempfile_in(parent)?;
     file.write_all(bytes)?;
     file.as_file().sync_all()?;

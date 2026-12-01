@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+description="Restore packages whose binary upgrades were interrupted"
+depend() { need localmount; before lange-net; }
+start() {
+    for journal in /var/lib/lang/rollback/*/recovery.toml; do
+        [ -f "$journal" ] || continue
+        ebegin "Recovering interrupted LangeOS updates"
+        local status=0
+        /usr/bin/lang recover || status=$?
+        eend "$status"
+        return "$status"
+    done
+}

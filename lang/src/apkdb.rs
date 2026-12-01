@@ -1,7 +1,6 @@
-//! Read-only view of the apk database (<root>/lib/apk/db/installed, spec §3.8).
+//! View of the apk database (<root>/lib/apk/db/installed, spec §3.8).
 //! Format: blank-line separated records; `P:` name, `F:` directory, `R:` file
-//! inside the last `F:` directory. lang never writes it: it only refuses to
-//! install a package that apk already manages.
+//! inside the last `F:` directory. lang only writes its own virtual records.
 
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
@@ -58,6 +57,13 @@ fn db_path(root: &Path) -> std::path::PathBuf {
     root.join("lib/apk/db/installed")
 }
 
+fn read_or_empty(path: &Path) -> Result<String> {
+    match std::fs::read_to_string(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        result => result.with_context(|| format!("reading {}", path.display())),
+    }
+}
+
 /// Drop every lang-written stanza for `name`, keep apk's own.
 fn without(text: &str, name: &str) -> String {
     let own = format!("\nP:lang-{name}\n");
@@ -73,9 +79,9 @@ pub fn register(root: &Path, name: &str, version: &str, provides: &[String]) -> 
     if provides.is_empty() {
         return Ok(());
     }
+    let _lock = crate::lock_file(root, "lib/apk/db/lock")?;
     let path = db_path(root);
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let old = read_or_empty(&path)?;
     // Own name (lang-<name>) so apk's solver never treats it as an upgradable repo
     // package; it provides <name>=<version> plus the declared so:/cmd: names.
     // apk rejects stanzas without C: (a SHA-1 in base64); hex digits are valid
@@ -89,7 +95,7 @@ pub fn register(root: &Path, name: &str, version: &str, provides: &[String]) -> 
         &sum[..27],
         provides.join(" ")
     );
-    std::fs::write(&path, without(&old, name) + &stanza)
+    crate::db::write_atomic(&path, (without(&old, name) + &stanza).as_bytes())
         .with_context(|| format!("writing {}", path.display()))?;
     edit_world(root, name, true)
 }
@@ -98,23 +104,23 @@ pub fn register(root: &Path, name: &str, version: &str, provides: &[String]) -> 
 fn edit_world(root: &Path, name: &str, add: bool) -> Result<()> {
     let path = root.join("etc/apk/world");
     let entry = format!("lang-{name}");
-    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let old = read_or_empty(&path)?;
     let mut lines: Vec<&str> = old.lines().filter(|l| *l != entry).collect();
     if add {
         lines.push(&entry);
     }
     std::fs::create_dir_all(path.parent().unwrap())?;
-    std::fs::write(
-        &path,
-        lines.iter().map(|l| format!("{l}\n")).collect::<String>(),
-    )?;
+    let content = lines.iter().map(|l| format!("{l}\n")).collect::<String>();
+    crate::db::write_atomic(&path, content.as_bytes())?;
     Ok(())
 }
 
 pub fn unregister(root: &Path, name: &str) -> Result<()> {
+    let _lock = crate::lock_file(root, "lib/apk/db/lock")?;
     let path = db_path(root);
-    if let Ok(old) = std::fs::read_to_string(&path) {
-        std::fs::write(&path, without(&old, name))?;
+    let old = read_or_empty(&path)?;
+    if !old.is_empty() {
+        crate::db::write_atomic(&path, without(&old, name).as_bytes())?;
     }
     edit_world(root, name, false)
 }

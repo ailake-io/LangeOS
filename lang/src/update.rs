@@ -11,6 +11,7 @@
 use crate::{apkdb, binpkg, db, fetch, version};
 use anyhow::{bail, ensure, Context, Result};
 use minisign_verify::{PublicKey, Signature};
+use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tough::{
@@ -1160,6 +1161,245 @@ pub fn install_package(root: &Path, pkgfile: &Path, expect: Option<&Upgrade>) ->
     install_package_checked(root, pkgfile, expect, None)
 }
 
+#[derive(Serialize, Deserialize)]
+struct Recovery {
+    previous: db::Meta,
+    files: Vec<db::FileEntry>,
+    added: Vec<db::FileEntry>,
+    kept: Vec<String>,
+    previous_current: bool,
+}
+
+const JOURNAL: &str = "recovery.toml";
+const SAVED_CURRENT: &str = "recovery-current.lang";
+
+fn journal_upgrade(
+    root: &Path,
+    dir: &Path,
+    installed: &db::InstalledPackage,
+    staged: Vec<db::FileEntry>,
+    kept: &[String],
+) -> Result<()> {
+    let marker = dir.join(JOURNAL);
+    ensure!(!marker.exists(), "recover the interrupted update first");
+    let mut added = Vec::new();
+    for mut entry in staged {
+        if kept.contains(&entry.path) {
+            entry.path.push_str(".lang-new");
+        }
+        let rel = Path::new(entry.path.trim_start_matches('/'));
+        crate::ensure_parent_within_root(root, rel)?;
+        match std::fs::symlink_metadata(root.join(rel)) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => added.push(entry),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let current = dir.join("current.lang");
+    remove_if_present(&dir.join(SAVED_CURRENT))?;
+    let previous_current = current.is_file();
+    if previous_current {
+        std::fs::hard_link(current, dir.join(SAVED_CURRENT))?;
+    }
+    let journal = Recovery {
+        previous: installed.meta.clone(),
+        files: installed.files.clone(),
+        added,
+        kept: kept.to_vec(),
+        previous_current,
+    };
+    db::write_atomic(&marker, toml::to_string(&journal)?.as_bytes())
+}
+
+pub fn recover(root: &Path) -> Result<()> {
+    let dirs = match std::fs::read_dir(state(root).join("rollback")) {
+        Ok(dirs) => dirs,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in dirs {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() && entry.path().join(JOURNAL).exists() {
+            let name = entry.file_name();
+            let name = name.to_str().context("invalid recovery directory name")?;
+            recover_package(root, name)
+                .with_context(|| format!("recovering interrupted upgrade of {name}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn recover_package(root: &Path, name: &str) -> Result<()> {
+    ensure_safe_rollback_name(name)?;
+    let dir = state(root).join("rollback").join(name);
+    let marker = dir.join(JOURNAL);
+    crate::ensure_parent_within_root(root, marker.strip_prefix(root)?)?;
+    let mut journal: Recovery = toml::from_str(&std::fs::read_to_string(&marker)?)?;
+    ensure!(
+        journal.previous.name == name,
+        "recovery package name differs"
+    );
+    let pending = pending_rollback(&dir, &journal.previous);
+    let stage = tempfile::tempdir_in(&dir)?;
+    let saved = binpkg::unpack(&pending, stage.path())?;
+    ensure!(
+        saved.meta.name == name
+            && saved.meta.version == journal.previous.version
+            && saved.meta.release == journal.previous.release
+            && saved.meta.arch == binpkg::arch(),
+        "recovery archive does not match the journal"
+    );
+
+    // Remove only paths that were absent before the upgrade, deepest first.
+    // Keep paths that have since changed or acquired an owner.
+    journal
+        .added
+        .sort_by_key(|entry| std::cmp::Reverse(entry.path.matches('/').count()));
+    let apk = apkdb::load(root)?;
+    let mut owned = apk
+        .files
+        .into_keys()
+        .collect::<std::collections::HashSet<_>>();
+    for installed in db::list(root)?.into_iter().filter(|meta| meta.name != name) {
+        if let Some(package) = db::get(root, &installed.name)? {
+            owned.extend(package.files.into_iter().map(|file| file.path));
+        }
+    }
+    for entry in &journal.added {
+        let rel = Path::new(entry.path.trim_start_matches('/'));
+        crate::ensure_parent_within_root(root, rel)?;
+        let path = root.join(rel);
+        if owned.contains(&entry.path) {
+            continue;
+        }
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        match &entry.kind {
+            db::FileKind::Dir if metadata.is_dir() => {
+                if let Err(error) = std::fs::remove_dir(&path) {
+                    if error.kind() != std::io::ErrorKind::DirectoryNotEmpty {
+                        return Err(error.into());
+                    }
+                }
+            }
+            db::FileKind::File { sha256 }
+                if metadata.is_file() && fetch::sha256_file(&path)? == *sha256 =>
+            {
+                std::fs::remove_file(&path)?
+            }
+            db::FileKind::Symlink { target }
+                if metadata.is_symlink() && std::fs::read_link(&path)? == Path::new(target) =>
+            {
+                std::fs::remove_file(&path)?
+            }
+            _ => eprintln!("keeping changed recovery path {}", path.display()),
+        }
+    }
+
+    for config in &journal.kept {
+        let rel = Path::new(config.trim_start_matches('/'));
+        crate::ensure_parent_within_root(root, rel)?;
+        if root
+            .join(rel)
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file())
+        {
+            remove_if_present(&stage.path().join(rel))?;
+        }
+    }
+    crate::install_staging(root, stage.path(), Some(name))?;
+    let recipe = tempfile::NamedTempFile::new_in(&dir)?;
+    std::fs::write(recipe.path(), saved.recipe)?;
+    db::record_install(root, recipe.path(), &journal.previous, &journal.files)?;
+    if saved.meta.apk_provides.is_empty() {
+        apkdb::unregister(root, name)?;
+    } else {
+        apkdb::register(
+            root,
+            name,
+            &journal.previous.version,
+            &saved.meta.apk_provides,
+        )?;
+    }
+    if journal.previous_current {
+        publish_rollback(&dir, &dir.join(SAVED_CURRENT))?;
+    } else {
+        remove_if_present(&dir.join("current.lang"))?;
+    }
+    sync_package_paths(root, journal.files.iter().chain(&journal.added))?;
+    finish_recovery(&dir, &pending)?;
+    println!(
+        "restored {name} {}-r{}",
+        journal.previous.version, journal.previous.release
+    );
+    Ok(())
+}
+
+fn finish_recovery(dir: &Path, pending: &Path) -> Result<()> {
+    std::fs::remove_file(dir.join(JOURNAL))?;
+    std::fs::File::open(dir)?.sync_all()?;
+    // The journal is cleared before deleting the backup it references.
+    remove_if_present(pending)?;
+    remove_if_present(&dir.join(SAVED_CURRENT))?;
+    Ok(())
+}
+
+fn remove_if_present(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result.map_err(Into::into),
+    }
+}
+
+fn publish_rollback(dir: &Path, package: &Path) -> Result<()> {
+    let link_dir = tempfile::tempdir_in(dir)?;
+    let link = link_dir.path().join("predecessor");
+    std::fs::hard_link(package, &link)?;
+    std::fs::rename(link, dir.join("current.lang"))?;
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+fn sync_package_paths<'a>(
+    root: &Path,
+    paths: impl Iterator<Item = &'a db::FileEntry>,
+) -> Result<()> {
+    let mut parents = std::collections::HashSet::new();
+    for entry in paths {
+        let rel = Path::new(entry.path.trim_start_matches('/'));
+        crate::ensure_parent_within_root(root, rel)?;
+        let path = root.join(rel);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => std::fs::File::open(&path)?.sync_all()?,
+            Ok(meta) if meta.is_dir() => {
+                parents.insert(path.clone());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        for parent in rel.ancestors().skip(1) {
+            parents.insert(root.join(parent));
+        }
+    }
+    for parent in parents {
+        match std::fs::File::open(&parent).and_then(|dir| dir.sync_all()) {
+            // Some virtual filesystems cannot be synced. Removed directories have
+            // already contributed their surviving ancestors to the set.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+                ) => {}
+            result => result?,
+        }
+    }
+    Ok(())
+}
+
 fn install_package_checked(
     root: &Path,
     pkgfile: &Path,
@@ -1255,6 +1495,7 @@ fn install_package_checked(
         }
         std::fs::File::open(&package_dir)?.sync_all()?;
         std::fs::File::open(&rb)?.sync_all()?;
+        journal_upgrade(root, &package_dir, installed, up.files, &kept)?;
         Some((pending, package_dir))
     } else {
         None
@@ -1310,24 +1551,25 @@ fn install_package_checked(
             .map(|o| o.meta.reason.clone())
             .unwrap_or_else(|| db::REASON_EXPLICIT.to_string()),
     };
-    if let Some((pending, package_dir)) = &backup {
-        // Make the predecessor discoverable even if we stop after publishing
-        // the new database version. Keep the pending name for pre-commit retries.
-        let link_dir = tempfile::tempdir_in(package_dir)?;
-        let link = link_dir.path().join("predecessor");
-        std::fs::hard_link(pending, &link)?;
-        std::fs::rename(link, package_dir.join("current.lang"))?;
-        std::fs::File::open(package_dir)?.sync_all()?;
-    }
     db::record_install(root, &recipe, &meta, &new_files)?;
-    apkdb::register(root, &name, &up.meta.version, &up.meta.apk_provides)?;
+    if old.is_some() && up.meta.apk_provides.is_empty() {
+        apkdb::unregister(root, &name)?;
+    } else {
+        apkdb::register(root, &name, &up.meta.version, &up.meta.apk_provides)?;
+    }
     if name.starts_with("linux-kernel") {
         std::fs::create_dir_all(root.join("run"))?;
         std::fs::write(root.join("run/reboot-required"), "")?;
     }
     if let Some((pending, package_dir)) = backup {
-        std::fs::remove_file(pending)?;
-        std::fs::File::open(package_dir)?.sync_all()?;
+        sync_package_paths(
+            root,
+            new_files
+                .iter()
+                .chain(old.iter().flat_map(|package| &package.files)),
+        )?;
+        publish_rollback(&package_dir, &pending)?;
+        finish_recovery(&package_dir, &pending)?;
     }
     let _ = std::fs::remove_dir_all(&stage);
     let _ = std::fs::remove_dir_all(recipe.parent().unwrap());
@@ -1345,6 +1587,9 @@ fn install_package_checked(
 pub fn rollback(root: &Path, name: &str) -> Result<()> {
     ensure_safe_rollback_name(name)?;
     let rb = state(root).join("rollback");
+    if rb.join(name).join(JOURNAL).exists() {
+        return recover_package(root, name);
+    }
     let mut found: Vec<PathBuf> = std::fs::read_dir(&rb)
         .into_iter()
         .flatten()
@@ -1646,6 +1891,65 @@ mod tests {
             )),
             Some(vec!["b".into()])
         );
+    }
+
+    #[test]
+    fn recovers_before_package_database_changes_and_keeps_edits() {
+        use sha2::Digest;
+
+        let root = binpkg::tests::demo_root("recovery", "1.0");
+        let installed = db::get(&root, "demo").unwrap().unwrap();
+        let binary = root.join("usr/bin/demo");
+        let config = root.join("etc/demo.conf");
+        let added = root.join("usr/bin/demo-new");
+        let recommendation = root.join("etc/demo.conf.lang-new");
+        let dir = state(&root).join("rollback/demo");
+        std::fs::write(&config, "local edits").unwrap();
+        let backup = binpkg::pack(&root, "demo", &dir).unwrap();
+        let pending = pending_rollback(&dir, &installed.meta);
+        std::fs::rename(backup, &pending).unwrap();
+        // A previous explicit rollback copy must survive an interrupted upgrade.
+        publish_rollback(&dir, &pending).unwrap();
+        let expected_backup = fetch::sha256_file(&dir.join("current.lang")).unwrap();
+        journal_upgrade(
+            &root,
+            &dir,
+            &installed,
+            vec![
+                db::FileEntry {
+                    path: "/usr/bin/demo-new".into(),
+                    kind: db::FileKind::Symlink {
+                        target: "demo".into(),
+                    },
+                },
+                db::FileEntry {
+                    path: "/etc/demo.conf".into(),
+                    kind: db::FileKind::File {
+                        sha256: hex::encode(sha2::Sha256::digest(b"new defaults")),
+                    },
+                },
+            ],
+            &["/etc/demo.conf".into()],
+        )
+        .unwrap();
+        std::fs::write(&binary, "partial upgrade").unwrap();
+        std::fs::write(&config, "new local edits").unwrap();
+        std::fs::write(&recommendation, "new defaults").unwrap();
+        std::os::unix::fs::symlink("demo", &added).unwrap();
+
+        recover(&root).unwrap();
+        recover(&root).unwrap();
+        assert_eq!(std::fs::read_to_string(binary).unwrap(), "binary 1.0");
+        assert_eq!(std::fs::read_to_string(config).unwrap(), "new local edits");
+        assert!(!recommendation.exists());
+        assert!(!added.exists());
+        assert!(!dir.join(JOURNAL).exists());
+        assert_eq!(db::get(&root, "demo").unwrap().unwrap().meta.version, "1.0");
+        assert_eq!(
+            fetch::sha256_file(&dir.join("current.lang")).unwrap(),
+            expected_backup
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

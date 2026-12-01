@@ -9,6 +9,7 @@
 URL=$(sed -n 's/^[[:space:]]*url[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' /etc/lang/lang.toml 2>/dev/null | head -n1)
 red() { printf '\033[1;31m%s\033[0m\n' "$*"; }
 status=0
+lang_ok=1
 failed() {
     [ "$status" -ne 0 ] || status=$1
     printf 'lange-update: %s (exit %s)\n' "$2" "$1" >&2
@@ -34,13 +35,16 @@ esac
 
 if [ -n "$URL" ]; then
     lang sync || failed "$?" "could not refresh the update repository; trying the last known index"
-    lang upgrade "$@" || failed "$?" "lang upgrade failed"
+    lang upgrade "$@" || {
+        failed "$?" "lang upgrade failed; finish recovery before refreshing the boot menu"
+        lang_ok=0
+    }
 else
     echo "No update repository configured: set [update] url in /etc/lang/lang.toml to enable lang updates."
 fi
 
 # Alpine packages (apk): same freedom to choose
-if [ "$1" != "--security" ]; then
+if [ "$lang_ok" = 1 ] && [ "$1" != "--security" ]; then
     apk update >/dev/null || failed "$?" "could not refresh Alpine indexes"
     list=$(apk list -u) || { failed "$?" "could not list Alpine updates"; list=; }
     if [ -n "$list" ]; then
@@ -55,9 +59,11 @@ if [ "$1" != "--security" ]; then
 fi
 
 # the boot menu must offer the newest kernel (and keep the previous one as a fallback)
-if lange-update-grub >/dev/null; then
-    if [ -e /run/reboot-required ]; then red "A new kernel was installed: reboot to use it (the previous kernel stays in the boot menu)."; fi
-else
-    failed "$?" "could not refresh the boot menu; resolve this before rebooting"
+if [ "$lang_ok" = 1 ]; then
+    if lange-update-grub >/dev/null; then
+        if [ -e /run/reboot-required ]; then red "A new kernel was installed: reboot to use it (the previous kernel stays in the boot menu)."; fi
+    else
+        failed "$?" "could not refresh the boot menu; resolve this before rebooting"
+    fi
 fi
 exit "$status"

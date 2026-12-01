@@ -101,6 +101,8 @@ enum Commands {
     Get { names: Vec<String> },
     /// Reinstall the copy of a package saved before its last upgrade
     Rollback { name: String },
+    /// Restore the installed versions of packages whose upgrades were interrupted
+    Recover,
     /// Keep a package at its current version during upgrades (--release to undo)
     Hold {
         name: String,
@@ -173,6 +175,29 @@ fn main() -> Result<()> {
         .clone()
         .unwrap_or_else(|| root.join("etc/lang/repos/core"));
 
+    let _lock = match &cli.command {
+        Commands::Install { .. }
+        | Commands::Remove { .. }
+        | Commands::Clean { .. }
+        | Commands::Depclean { yes: true }
+        | Commands::Mark { .. }
+        | Commands::Upgrade { check: false, .. }
+        | Commands::Get { .. }
+        | Commands::Rollback { .. }
+        | Commands::Recover
+        | Commands::Hold { .. } => Some(lock_file(root, "var/lib/lang/operation.lock")?),
+        _ => None,
+    };
+    match &cli.command {
+        Commands::Install { .. }
+        | Commands::Remove { .. }
+        | Commands::Depclean { yes: true }
+        | Commands::Mark { .. }
+        | Commands::Upgrade { check: false, .. }
+        | Commands::Get { .. } => update::recover(root)?,
+        _ => {}
+    }
+
     match cli.command {
         Commands::Install {
             name,
@@ -189,6 +214,7 @@ fn main() -> Result<()> {
         Commands::List => cmd_list(root),
         Commands::Sync => {
             if config::Config::load(root)?.update.url.is_some() {
+                let _lock = lock_file(root, "var/lib/lang/operation.lock")?;
                 update::sync(root).map(|_| ())
             } else {
                 if index::verify(root, &repo)? {
@@ -217,6 +243,7 @@ fn main() -> Result<()> {
         ),
         Commands::Get { names } => update::get(root, &names),
         Commands::Rollback { name } => update::rollback(root, &name),
+        Commands::Recover => update::recover(root),
         Commands::Hold { name, release } => update::hold(root, &name, !release),
         Commands::Pack { name, out } => {
             let f = binpkg::pack(root, &name, &out)?;
@@ -269,6 +296,31 @@ fn main() -> Result<()> {
         }
         Commands::Verify { name } => cmd_verify(root, name.as_deref()),
     }
+}
+
+fn lock_file(root: &Path, relative: &str) -> Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    std::fs::create_dir_all(root)?;
+    ensure_parent_within_root(root, Path::new(relative))?;
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().context("lock path has no parent")?)?;
+    if path.is_symlink() {
+        bail!("refusing symlink lock {}", path.display());
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&path)?;
+    file.try_lock().with_context(|| {
+        format!(
+            "cannot lock {}; another package operation may be running",
+            path.display()
+        )
+    })?;
+    Ok(file)
 }
 
 fn cmd_install(

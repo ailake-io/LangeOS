@@ -108,6 +108,14 @@ os arquivos do pacote 0.36 foram validados em GRUB sem Secure Boot, na instalaç
 da stack `secureboot` e na reinstalação do `mount` pelo apk. Após assinar a UKI
 e reiniciar a VM cifrada, o `lange-audit` retornou 0 com Secure Boot e LUKS2 ativos.
 
+Em 2026-12-01, a recuperação automática de atualizações binárias interrompidas
+foi validada com `lang 0.2.1` e o serviço OpenRC do `base-system 0.37` em uma
+cópia da edição Server. A atualização de 2.0 para 3.0 foi interrompida após
+gravar os arquivos e antes de concluir o registro no apk. No reboot com o
+canal indisponível, o serviço restaurou 2.0 no arquivo e nos dois bancos
+sem intervenção. O `lange-audit` passou. Kernels instalados por completo que
+falham durante o boot ainda exigem a seleção da versão anterior no menu.
+
 Na rede privada de duas VMs QEMU, o Server respondeu na porta 22 com Dropbear.
 A porta 8080 não respondeu à segunda VM, embora o servidor HTTP de teste
 respondesse localmente. O Desktop recebeu um quadro pelo ScreenCast após a

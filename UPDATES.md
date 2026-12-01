@@ -121,6 +121,15 @@ lange-update                         lang + Alpine (apk), com a mesma escolha, e
 
 Arquivos editados em `/etc` **nunca** são sobrescritos: a versão nova fica ao lado como `*.lang-new`.
 
+A partir de `lang 0.2.1` com `base-system 0.37`, uma atualização binária de um
+pacote já instalado registra a versão anterior antes de alterar o sistema.
+Se a operação for interrompida, o serviço OpenRC `lange-update-recover`
+restaura a versão anterior e os registros do `lang` e do apk na próxima
+inicialização. `doas lang recover` executa a mesma recuperação sem reiniciar.
+O mecanismo usa a cópia local e funciona sem acesso ao canal. A recuperação
+de um kernel que já foi instalado com sucesso e falha ao iniciar continua
+disponível pelo menu de boot.
+
 ## Kernel e bootloader
 
 O kernel instala como `/boot/vmlinuz-<versão>` (e `/lib/modules/<versão>`), ao lado dos anteriores.

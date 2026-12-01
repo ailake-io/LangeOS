@@ -75,7 +75,9 @@ expect_status 7 env SYNC_RC=7 sh "$T/update" --security
 grep -qx 'lang upgrade --security' "$EVENTS"
 grep -qx refresh-grub "$EVENTS"
 expect_status 4 env SYNC_RC=4 sh "$T/update" --sync-only
-expect_status 9 env UPGRADE_RC=9 sh "$T/update" --security
+: > "$EVENTS"
+expect_status 9 env UPGRADE_RC=9 sh "$T/update" --all
+! grep -Eq '^(refresh-grub|apk )' "$EVENTS"
 expect_status 11 env GRUB_RC=11 sh "$T/update" --security
 grep -q 'resolve this before rebooting' "$T/out"
 ! grep -q 'reboot to use it' "$T/out"

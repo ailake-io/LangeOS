@@ -176,6 +176,9 @@ done
 cp "$root" "$work/new-only.json"
 "$TUFTOOL_BIN" root sign --cross-sign "$old_root" --key "$work/root.key" "$root"
 fixture "$work/build" 3.0
+printf 'new file\n' > "$work/build/usr/bin/demo-new"
+digest=$(sha256sum "$work/build/usr/bin/demo-new" | cut -d' ' -f1)
+printf 'f %s /usr/bin/demo-new\n' "$digest" >> "$work/build/var/db/lang/demo/files"
 publish "$work/build" "$work/next" 2
 mv "$work/repo" "$work/old"
 mv "$work/next" "$work/repo"
@@ -200,11 +203,15 @@ rm "$apk_world"
 cp "$work/apk-world" "$apk_world"
 test "$(cat "$client/usr/bin/demo")" = 3.0
 rg -q '^version = "3.0"$' "$client/var/db/lang/demo/meta"
-"$LANG_BIN" --root "$client" rollback demo
+"$LANG_BIN" --root "$client" recover
 test "$(cat "$client/usr/bin/demo")" = 2.0
 rg -q '^version = "2.0"$' "$client/var/db/lang/demo/meta"
+rg -A1 '^P:lang-demo$' "$client/lib/apk/db/installed" | rg -q '^V:2.0-r0$'
+test ! -e "$client/usr/bin/demo-new"
+test ! -e "$client/var/lib/lang/rollback/demo/recovery.toml"
 "$LANG_BIN" --root "$client" upgrade --security
 test "$(cat "$client/usr/bin/demo")" = 3.0
+test -f "$client/usr/bin/demo-new"
 cp "$work/old/metadata/timestamp.json" "$work/repo/metadata/timestamp.json"
 if "$LANG_BIN" --root "$client" sync > "$work/error" 2>&1; then
     echo 'TUF accepted an older timestamp' >&2
