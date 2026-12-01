@@ -26,6 +26,9 @@ if fixture:
     fixture = Path(fixture).resolve(strict=True)
 metrics_path = os.environ.get("QEMU_METRICS")
 secure_boot = os.environ.get("QEMU_SECURE_BOOT") == "1"
+tpm = os.environ.get("QEMU_TPM") == "1"
+if tpm and not secure_boot:
+    raise SystemExit("QEMU_TPM requires QEMU_SECURE_BOOT=1")
 if secure_boot and (not live_uefi or not installed_uefi or fixture):
     raise SystemExit("QEMU_SECURE_BOOT requires UEFI for both boots and runs separately from QEMU_RECOVERY_FIXTURE")
 memory_mib = 3072 if graphical or secure_boot else 1024
@@ -66,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix="lange-install-") as work:
         vm.typ(vm.PASS)
 
     def provision(tag, media, uefi):
-        started = vm.start(media, tag, uefi=uefi, tpm=False, mem=memory_mib, audio=graphical,
+        started = vm.start(media, tag, uefi=uefi, tpm=tpm, mem=memory_mib, audio=graphical,
                            fixture=fixture if media is None else None, network=network)
         if secure_boot and media is None:
             unlock_encrypted_root()
@@ -106,7 +109,8 @@ with tempfile.TemporaryDirectory(prefix="lange-install-") as work:
         # Kill the VM, not just the client. The boot service should recover while the local channel is absent.
         vm.procs[-1].kill()
         vm.procs[-1].wait(timeout=10)
-        vm.start(None, "recovered", uefi=installed_uefi, tpm=False, mem=memory_mib, network=network)
+        vm.start(None, "recovered", uefi=installed_uefi, tpm=tpm, mem=memory_mib,
+                 network=network, fixture=fixture, audio=graphical)
         login()
         guest_check("doas sh /var/tmp/lange-vm-test/recovery.sh verify", r"^VM_UPDATE_RECOVERED$")
 
@@ -117,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix="lange-install-") as work:
             r"^SECURE_BOOT_ENROLLED$",
             timeout=480,
         )
-        vm.start(None, "secure-boot", uefi=True, tpm=False, mem=memory_mib)
+        vm.start(None, "secure-boot", uefi=True, tpm=tpm, mem=memory_mib)
         unlock_encrypted_root()
         login()
         guest_check(
@@ -125,6 +129,15 @@ with tempfile.TemporaryDirectory(prefix="lange-install-") as work:
             "cryptsetup status cryptroot | grep LUKS2; lange-audit; echo SECURE_BOOT_LUKS_VERIFIED'",
             r"^SECURE_BOOT_LUKS_VERIFIED$",
         )
+        if tpm:
+            vm.send("doas lange-secureboot tpm-seal; echo TPM_SEAL_RC=$?\n")
+            expect("Enter any existing passphrase:", 60)
+            vm.send(vm.PASS)
+            expect(r"TPM_SEAL_RC=0[\r\n]", 180)
+            vm.start(None, "tpm-auto-unlock", uefi=True, tpm=True, mem=memory_mib)
+            # Reach login without typing a disk passphrase. Initramfs messages go to VGA.
+            login()
+            guest_check("doas lange-secureboot check; echo TPM_BOOT_RC=$?", r"^TPM_BOOT_RC=0$")
         # Clear only the disposable VM's firmware variables, retaining its encrypted disk.
         vm.send("doas poweroff\n")
         deadline = time.monotonic() + 90
@@ -134,7 +147,7 @@ with tempfile.TemporaryDirectory(prefix="lange-install-") as work:
                 vm.send("Test1234!\n")
         process.wait(timeout=5)
         shutil.copyfile("/usr/share/OVMF/OVMF_VARS_4M.fd", Path(work) / "vars.fd")
-        vm.start(None, "secure-boot-keys-cleared", uefi=True, tpm=False, mem=memory_mib)
+        vm.start(None, "secure-boot-keys-cleared", uefi=True, tpm=tpm, mem=memory_mib)
         unlock_encrypted_root()
         login()
         guest_check(

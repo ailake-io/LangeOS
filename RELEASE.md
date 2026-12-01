@@ -191,7 +191,11 @@ CAMINHO_ABSOLUTO.iso` e informe a mídia em `QEMU_RECOVERY_FIXTURE` ao
 `test-install.py`. O job `secure-boot` instala com LUKS2, cadastra chaves
 descartáveis, valida o boot assinado e repete o desbloqueio depois de limpar
 as variáveis UEFI da VM. A perda das chaves deve gerar o alerta do sistema.
-Rode localmente com `QEMU_LIVE_UEFI=1 QEMU_SECURE_BOOT=1`. Esse cenário baixa
+Rode localmente com `QEMU_LIVE_UEFI=1 QEMU_SECURE_BOOT=1`. O cenário
+`tpm` acrescenta `QEMU_TPM=1`, mantém o estado do swtpm entre boots e exige
+que o volume seja aberto automaticamente antes de retirar as chaves UEFI.
+Após a retirada, verifica o desbloqueio por senha e o alerta de Secure Boot.
+Esse cenário baixa
 `cryptsetup` e a stack `secureboot` do Alpine.
 
 As medições da instalação básica ficam em `metrics.json` nos artefatos
@@ -264,8 +268,9 @@ provoca falha na gravação do manifesto e confirma que a versão anterior conti
 registrada. A cópia de rollback já está disponível quando a nova versão é publicada.
 O teste TUF também encerra o processo após a substituição dos arquivos e a gravação
 da versão nova, durante o registro no apk. Depois verifica que o rollback restaura
-o binário e o registro anteriores e que uma nova atualização funciona. Ainda falta
-ensaiar a perda de energia durante a substituição dos arquivos em uma VM.
+o binário e o registro anteriores e que uma nova atualização funciona. O teste em VM interrompe o processo QEMU depois da gravação dos arquivos e
+antes da conclusão do registro no apk. Cortes em outros pontos da substituição
+dos arquivos ainda precisam de cenários próprios.
 
 - [x] Verificar formatação Rust e Clippy em cada push e pull request.
 - [x] Configurar consulta de advisories RustSec do `Cargo.lock` em CI.
@@ -277,10 +282,12 @@ ensaiar a perda de energia durante a substituição dos arquivos em uma VM.
 - [x] Testar cliente/publicador local com chaves descartáveis: quórum antigo e novo, rejeição de assinatura abaixo do limiar, compatibilidade da assinatura legada, anti-rollback e índice expirado.
 - [x] Configurar teste de instalação básica e `lange-audit` em BIOS e UEFI no CI.
 - [ ] Confirmar o novo job de instalação e recuperação no GitHub Actions.
-- [ ] Guardar a versão exata da toolchain e as entradas completas junto dos artefatos reprodutíveis.
-- [ ] Medir e impor limites de tamanho da ISO desktop, tempo de boot, RAM ociosa e duração de instalação.
+- [x] Guardar o commit, a versão exata de Rust/Cargo, o hash do lockfile e o inventário de pacotes do host junto dos manifests reprodutíveis.
+- [x] Impor os limites de tamanho das três ISOs e de RAM/disco da instalação básica.
+- [ ] Repetir as medições das edições completas e impor limites de boot, RAM, disco e duração de instalação.
 - [x] Automatizar os cenários de disco cheio, interrupção e recuperação no reboot e de Secure Boot/LUKS em QEMU.
-- [ ] Ampliar os testes de atualização para outras edições e incluir TPM no CI.
+- [x] Preparar a matriz de instalação e recuperação para Desktop, Gaming e TPM virtual.
+- [ ] Confirmar os novos cenários Desktop, Gaming e TPM no GitHub Actions.
 
 ### Depende de ambiente externo
 
@@ -302,3 +309,32 @@ Portage (decisão: não incluir).
 3. Sistema de atualização (repositório assinado, binpkgs, `lang upgrade`, `lange-update`).
 4. Tema/personalização do desktop.
 5. Medir, fechar a RC1, documentar, publicar na `develop`.
+
+
+## Validação local adicional da recuperação
+
+O cenário TPM virtual foi executado com a ISO Server `f1064a2`, QEMU/KVM,
+swtpm e chaves descartáveis. O volume LUKS2 iniciou automaticamente sem
+digitação da senha com Secure Boot ativo. Depois de limpar as variáveis UEFI,
+o sistema voltou a abrir o disco pela senha e detectou a perda das chaves.
+
+O Desktop também passou no cenário de disco cheio e na recuperação automática
+após interromper o QEMU durante o registro no apk. O teste conferiu a versão
+do arquivo e os bancos do lang e do apk, e reaplicou a atualização. Wayland,
+entrada e saída de áudio e o portal ScreenCast responderam. Os dispositivos
+de áudio e a mídia auxiliar permanecem conectados em todos os boots do teste.
+
+O Gaming repetiu a recuperação com sucesso, incluindo a rejeição da atualização
+com o filesystem de destino cheio. A Steam Flatpak concluiu a instalação, e
+reprodução/captura de áudio e portal ScreenCast passaram nas duas edições.
+
+| Edição | Assistente no disco instalado | Instalação após confirmação | RAM após os testes | Disco |
+|---|---:|---:|---:|---:|
+| Desktop | 38,3 s | 31,6 s | 324 MiB | 698 MiB |
+| Gaming | 35,4 s | 121,1 s | 401 MiB | 5,14 GiB |
+
+Essas medições usaram QEMU/KVM, 2 vCPUs e 3 GiB de RAM. A amostra de memória
+foi feita depois dos testes de áudio e sessão, com 15 s de repouso.
+Os tempos de instalação incluem downloads, e no Gaming incluem Steam e runtimes.
+São uma amostra por edição na rodada final, sem novos limites rígidos para
+as edições completas. O TPM não simula um chip físico e o áudio é virtual.

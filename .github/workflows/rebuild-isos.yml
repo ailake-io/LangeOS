@@ -88,17 +88,29 @@ jobs:
   installed-system:
     needs: images
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         include:
           - scenario: bios
             firmware: bios
+            edition: base
           - scenario: uefi
             firmware: uefi
+            edition: base
           - scenario: secure-boot
             firmware: uefi
+            edition: base
+          - scenario: tpm
+            firmware: uefi
+            edition: base
+          - scenario: desktop
+            firmware: uefi
+            edition: desktop
+          - scenario: gaming
+            firmware: uefi
+            edition: gaming
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -110,10 +122,10 @@ jobs:
       - name: Install VM prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xorriso
+          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf xorriso swtpm
           (cd "$RUNNER_TEMP/langeos-isos" && sha256sum -c SHA256SUMS)
       - name: Create an offline signed update channel
-        if: matrix.scenario == 'uefi'
+        if: contains(fromJSON('["uefi", "desktop", "gaming"]'), matrix.scenario)
         run: |
           sudo apt-get install -y build-essential cmake
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
@@ -124,6 +136,7 @@ jobs:
         env:
           QEMU_ACCEL: tcg
           SCENARIO: ${{ matrix.scenario }}
+          EDITION: ${{ matrix.edition }}
           QEMU_INSTALLED_FIRMWARE: ${{ matrix.firmware }}
           QEMU_LIVE_UEFI: ${{ matrix.firmware == 'uefi' && '1' || '0' }}
         run: |
@@ -132,13 +145,19 @@ jobs:
           export QEMU_METRICS="$RUNNER_TEMP/install-results/metrics.json"
           export QEMU_SERIAL_LOG="$RUNNER_TEMP/install-results/console.log"
           case "$SCENARIO" in
-            uefi) export QEMU_RECOVERY_FIXTURE="$RUNNER_TEMP/recovery.iso" ;;
+            uefi|desktop|gaming) export QEMU_RECOVERY_FIXTURE="$RUNNER_TEMP/recovery.iso" ;;
             secure-boot) export QEMU_SECURE_BOOT=1 ;;
+            tpm) export QEMU_SECURE_BOOT=1 QEMU_TPM=1 ;;
           esac
-          python3 contrib/vmtest/test-install.py "$RUNNER_TEMP/langeos-isos/langeos-server.iso" |
+          image=server
+          if [ "$EDITION" != base ]; then
+            image=$EDITION
+            export QEMU_TEST_AUDIO_IO=1
+          fi
+          python3 contrib/vmtest/test-install.py "$RUNNER_TEMP/langeos-isos/langeos-$image.iso" "$EDITION" |
             tee "$RUNNER_TEMP/install-results/scenario.log"
       - name: Check base installation memory and storage budgets
-        if: matrix.scenario != 'secure-boot'
+        if: contains(fromJSON('["bios", "uefi"]'), matrix.scenario)
         run: |
           python3 - "$RUNNER_TEMP/install-results/metrics.json" <<'PY'
           import json
