@@ -73,7 +73,19 @@ Selecione a VM → **Configurações** (*Settings*):
 | Não entra na ISO | Confirme que o disco não é o primeiro dispositivo de boot (*Sistema → Ordem de boot*: óptico primeiro) |
 | Instalação sem rede / não baixa edição | *Rede* em NAT, adaptador ligado e cabo conectado |
 | Sem som | *Áudio* → Intel HD Audio |
-| Entrada e saída aparecem, mas o áudio trava | No VirtualBox 7.2.6, desligue a VM e use 2048 MB no Desktop ou 3072 MB no Gaming. Com 4096 MB, o PipeWire não conseguiu reproduzir nem gravar nas duas edições testadas. |
+| Entrada e saída aparecem, mas o áudio trava | Com Intel HD Audio e 4096 MB no Desktop, experimente o ajuste de driver abaixo. Outra opção testada é usar 2048 MB no Desktop ou 3072 MB no Gaming. |
+
+Em uma VM Desktop com UEFI, 4096 MB e VirtualBox 7.2.6, a reprodução e a
+captura travaram com `position_fix=0` (automático) e passaram com
+`position_fix=1`. Aplique o ajuste dentro da VM e reinicie:
+
+```sh
+doas sh -c 'mkdir -p /etc/modprobe.d && printf "%s\n" "options snd_hda_intel position_fix=1" > /etc/modprobe.d/lange-vbox-hda.conf'
+doas reboot
+```
+
+Para voltar à configuração automática, remova
+`/etc/modprobe.d/lange-vbox-hda.conf` e reinicie a VM.
 
 As ISOs do commit `cca165a` foram instaladas e passaram no `lange-audit` em BIOS e EFI nas três edições.
 O Desktop em BIOS e EFI com 2048 MB e o Gaming em EFI com 3072 MB também passaram em reprodução e captura

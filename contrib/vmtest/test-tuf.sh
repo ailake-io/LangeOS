@@ -6,6 +6,14 @@ cd "$(dirname "$0")/../.."
 LANG_BIN=${LANG_BIN:-"$PWD/lang/target/debug/lang"}
 TUFTOOL_BIN=${TUFTOOL_BIN:-tuftool}
 export LANG_BIN TUFTOOL_BIN
+vm_output=
+if [ "$#" -ne 0 ]; then
+    [ "$#" -eq 2 ] && [ "$1" = --prepare-vm ] || {
+        echo "usage: $0 [--prepare-vm OUTPUT_ISO]" >&2
+        exit 2
+    }
+    vm_output=$2
+fi
 work=$(mktemp -d)
 mounted=
 cleanup() {
@@ -29,12 +37,14 @@ cp "$root" "$work/expired-root.json"
 "$TUFTOOL_BIN" root expire "$root" 'in 7 days'
 "$TUFTOOL_BIN" root sign --key "$work/root.key" "$root"
 
+demo_path=/usr/bin/demo
 fixture() {
     dir=$1 version=$2
-    mkdir -p "$dir/var/db/lang/demo" "$dir/usr/bin"
-    printf '%s\n' "$version" > "$dir/usr/bin/demo"
-    digest=$(sha256sum "$dir/usr/bin/demo" | cut -d' ' -f1)
-    printf 'd /usr\nd /usr/bin\nf %s /usr/bin/demo\n' "$digest" > "$dir/var/db/lang/demo/files"
+    demo_dir=${demo_path%/*}
+    mkdir -p "$dir/var/db/lang/demo" "$dir$demo_dir"
+    printf '%s\n' "$version" > "$dir$demo_path"
+    digest=$(sha256sum "$dir$demo_path" | cut -d' ' -f1)
+    printf 'd %s\nd %s\nf %s %s\n' "${demo_dir%/*}" "$demo_dir" "$digest" "$demo_path" > "$dir/var/db/lang/demo/files"
     cat > "$dir/var/db/lang/demo/meta" <<META
 name = "demo"
 version = "$version"
@@ -59,6 +69,19 @@ publish() {
     "$publisher" "$1" "$2" "$3" --root "$root" --key "$work/targets.key" \
         --key "$work/snapshot.key" --key "$work/timestamp.key" --security demo
 }
+if [ -n "$vm_output" ]; then
+    mkdir "$work/public"
+    cp "$root" "$work/public/root.json"
+    cp contrib/vmtest/guest-recovery.sh "$work/public/recovery.sh"
+    demo_path=/opt/lange-vm-test/demo
+    for serial in 1 2 3; do
+        fixture "$work/build" "$serial.0"
+        publish "$work/build" "$work/public/repo-$serial" "$serial"
+    done
+    # Only public fixtures are copied to the guest. Signing keys stay in work/.
+    xorriso -as mkisofs -quiet -input-charset UTF-8 -R -o "$vm_output" "$work/public"
+    exit 0
+fi
 client=$work/client
 fixture "$client" 1.0
 fixture "$work/build" 2.0

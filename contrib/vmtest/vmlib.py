@@ -2,7 +2,7 @@
 Needs qemu-system-x86_64, OVMF (/usr/share/OVMF), swtpm (for TPM scenarios), python3. Working dir: $TD (default /tmp/vmtest)."""
 import socket,time,re,subprocess,os,shutil
 D=os.environ.get('TD','/tmp/vmtest'); os.makedirs(D+'/tpm',exist_ok=True); procs=[]
-def start(iso,tag,uefi=True,tpm=True,mem=1536,smp=2,audio=False):
+def start(iso,tag,uefi=True,tpm=True,mem=1536,smp=2,audio=False,fixture=None,network=True):
     for p in procs:
         p.terminate()
         try: p.wait(15)
@@ -12,15 +12,19 @@ def start(iso,tag,uefi=True,tpm=True,mem=1536,smp=2,audio=False):
     if tpm:
         procs.append(subprocess.Popen(['swtpm','socket','--tpm2','--tpmstate',f'dir={D}/tpm','--ctrl',f'type=unixio,path={ts}','--flags','not-need-init,startup-clear'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)); time.sleep(1)
     accel = ['-accel', 'tcg'] if os.environ.get('QEMU_ACCEL') == 'tcg' else ['-enable-kvm', '-cpu', 'host']
-    a=['qemu-system-x86_64', *accel, '-m',str(mem),'-smp',str(smp),'-device','virtio-vga','-display','none','-serial',f'unix:{ser},server,nowait','-monitor',f'unix:{mon},server,nowait','-drive',f'file={D}/disk.qcow2,if=virtio','-nic','user']
+    a=['qemu-system-x86_64', *accel, '-m',str(mem),'-smp',str(smp),'-device','virtio-vga','-display','none','-serial',f'unix:{ser},server,nowait','-monitor',f'unix:{mon},server,nowait','-drive',f'file={D}/disk.qcow2,if=virtio','-nic','user' if network else 'none']
     if audio: a+=['-audiodev','none,id=audio0','-device','ich9-intel-hda','-device','hda-duplex,audiodev=audio0']
     if uefi: a+=['-machine','q35,smm=on','-global','driver=cfi.pflash01,property=secure,value=on','-drive','if=pflash,format=raw,unit=0,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd,readonly=on','-drive',f'if=pflash,format=raw,unit=1,file={D}/vars.fd']
     if tpm: a+=['-chardev',f'socket,id=chrtpm,path={ts}','-tpmdev','emulator,id=tpm0,chardev=chrtpm','-device','tpm-crb,tpmdev=tpm0']
     if iso: a+=['-cdrom',iso,'-boot','d']
+    if fixture:
+        a+=['-drive',f'if=virtio,index=1,format=raw,readonly=on,file={fixture}']
+    started=time.monotonic()
     procs.append(subprocess.Popen(a,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)); time.sleep(3)
     global s,m
     s=socket.socket(socket.AF_UNIX); s.connect(ser); s.settimeout(0.5)
     m=socket.socket(socket.AF_UNIX); m.connect(mon); m.settimeout(1)
+    return started
 def fresh_disk(size='6G',vars_src='/usr/share/OVMF/OVMF_VARS_4M.fd'):
     shutil.copy(vars_src,D+'/vars.fd'); subprocess.run(['qemu-img','create','-f','qcow2',D+'/disk.qcow2',size],stdout=subprocess.DEVNULL)
 def rd(t):
@@ -30,7 +34,12 @@ def rd(t):
             d=s.recv(65536)
             if d:b+=d
         except Exception:pass
-    return re.sub(r'\x1b\[[0-9;?]*[a-zA-Z]','',b.decode(errors="replace")).replace("\r","")
+    output = re.sub(r'\x1b\[[0-9;?]*[a-zA-Z]','',b.decode(errors="replace")).replace("\r","")
+    serial_log = os.environ.get("QEMU_SERIAL_LOG")
+    if serial_log and output:
+        with open(serial_log, "a", encoding="utf-8") as log_file:
+            log_file.write(output)
+    return output
 def until(pat,t=200):
     end=time.time()+t;b=""
     while time.time()<end:

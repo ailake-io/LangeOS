@@ -129,8 +129,10 @@ Na rede privada de duas VMs QEMU, o Server respondeu na porta 22 com Dropbear.
 A porta 8080 não respondeu à segunda VM, embora o servidor HTTP de teste
 respondesse localmente. O Desktop recebeu um quadro pelo ScreenCast após a
 seleção manual do monitor. O áudio com HDA e 4 GiB passou no QEMU e travou no
-VirtualBox 7.2.6 no mesmo host. Um conflito de VT-x com outro processo QEMU
-interrompeu a comparação com `position_fix=1` no VirtualBox. No Gaming, o
+VirtualBox 7.2.6 no mesmo host. Em duas cópias do Desktop com UEFI e 4 GiB,
+a reprodução e a captura HDA travaram com `position_fix=0` e passaram com
+`position_fix=1`. O ajuste opcional para essa VM está no `INSTALL.md`.
+No Gaming, o
 OpenTTD 15.3 para Windows abriu
 o menu via Proton Experimental, executado no sandbox do Steam Flatpak com
 renderização por software. O lançamento foi feito pela linha de comando.
@@ -177,6 +179,37 @@ O teste requer QEMU, `qemu-img` e OVMF em `/usr/share/OVMF`. Em hosts com KVM,
 omita `QEMU_ACCEL=tcg`. As medições em TCG não equivalem ao orçamento de boot em KVM.
 Passe `server` após o caminho da ISO para instalar a edição pela rede e verificar
 que a política de entrada do nftables está ativa e configurada como `drop`.
+
+O workflow de reconstrução instala a base da Server em discos descartáveis
+com BIOS e UEFI e audita os sistemas instalados. Em UEFI, o teste também lê
+um canal TUF de uma mídia separada, esgota o filesystem que recebe o pacote
+e interrompe a VM durante outro upgrade. No reboot com o canal indisponível,
+confere o binário, o banco do `lang`, o registro do apk e a remoção do
+journal de recuperação. Depois volta a disponibilizar o canal e repete
+a atualização. Para repetir sem o workflow, use `test-tuf.sh --prepare-vm
+CAMINHO_ABSOLUTO.iso` e informe a mídia em `QEMU_RECOVERY_FIXTURE` ao
+`test-install.py`. O job `secure-boot` instala com LUKS2, cadastra chaves
+descartáveis, valida o boot assinado e repete o desbloqueio depois de limpar
+as variáveis UEFI da VM. A perda das chaves deve gerar o alerta do sistema.
+Rode localmente com `QEMU_LIVE_UEFI=1 QEMU_SECURE_BOOT=1`. Esse cenário baixa
+`cryptsetup` e a stack `secureboot` do Alpine.
+
+As medições da instalação básica ficam em `metrics.json` nos artefatos
+`installed-system-bios` e `installed-system-uefi`. São registrados o tamanho
+da ISO, o tempo até o assistente no live e no sistema instalado, a duração da
+instalação, a RAM após 15 s de repouso e o espaço usado na raiz. Compare
+medições sob a mesma aceleração e configuração de VM. Os limites das ISOs
+são 60 MiB para Server e 85 MiB para Desktop e Gaming. Para a instalação
+`base` em VM de 1 GiB, o CI limita regressões a 192 MiB de RAM e 128 MiB de
+disco. Os tempos são registrados. As edições completas ainda precisam de
+medições repetidas para definir os limites de desempenho.
+
+Na execução local com a ISO Server do commit `f1064a2`, QEMU/TCG, 2 vCPUs e
+1 GiB de RAM, a base ficou em 108–109 MiB de RAM e 90 MiB de disco. A instalação
+levou 24–27 s após a confirmação. O sistema instalado chegou ao assistente em
+53 s por UEFI e 56 s por BIOS. Foi uma execução por cenário, sob a carga do
+host naquele momento.
+
 Passe `desktop` ou `gaming` para testar a sessão gráfica com HDA virtual. Para
 incluir reprodução e captura, defina `QEMU_TEST_AUDIO_IO=1`. Esse modo instala
 `pipewire-tools` no disco descartável e requer acesso aos repositórios Alpine.
@@ -242,16 +275,17 @@ ensaiar a perda de energia durante a substituição dos arquivos em uma VM.
 - [x] Preparar workflow de push nesta branch, manual/de release para comparar manifests de builds feitos em workers independentes.
 - [x] Comparar manifests de builds independentes em CI; ambos os workers e o comparador passaram.
 - [x] Testar cliente/publicador local com chaves descartáveis: quórum antigo e novo, rejeição de assinatura abaixo do limiar, compatibilidade da assinatura legada, anti-rollback e índice expirado.
-- [ ] Executar `lange-audit` e instalação/atualização/rollback em VMs BIOS e UEFI no CI.
+- [x] Configurar teste de instalação básica e `lange-audit` em BIOS e UEFI no CI.
+- [ ] Confirmar o novo job de instalação e recuperação no GitHub Actions.
 - [ ] Guardar a versão exata da toolchain e as entradas completas junto dos artefatos reprodutíveis.
 - [ ] Medir e impor limites de tamanho da ISO desktop, tempo de boot, RAM ociosa e duração de instalação.
-- [ ] Testar falhas de atualização por interrupção, disco cheio e reinício, além da recuperação de Secure Boot/LUKS.
+- [x] Automatizar os cenários de disco cheio, interrupção e recuperação no reboot e de Secure Boot/LUKS em QEMU.
+- [ ] Ampliar os testes de atualização para outras edições e incluir TPM no CI.
 
 ### Depende de ambiente externo
 
 - [ ] Criar e proteger as chaves de release offline (recomendado 2-de-3); publicar o keyring e ensaiar rotação/recuperação com custodiante(s) reais.
 - [ ] Hospedar os canais `develop` e `stable`; testar publicação, promoção e expiração do índice com relógio incorreto.
-- [ ] Integrar execução de VMs BIOS/UEFI/TPM nos workflows do CI para instalação, atualização e recuperação.
 - [ ] Validar instalação, Wi-Fi, áudio, GPU, suspensão e recuperação em hardware físico representativo.
 - [ ] Medir desempenho gráfico/jogos e validar os ajustes térmicos e de energia em máquinas reais.
 

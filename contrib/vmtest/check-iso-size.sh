@@ -3,7 +3,7 @@
 set -eu
 [ "$#" -eq 1 ] || { echo "usage: $0 ISO_DIRECTORY" >&2; exit 2; }
 status=0
-for entry in server:60 desktop:85; do
+for entry in server:60 desktop:85 gaming:85; do
     edition=${entry%:*}
     limit=${entry#*:}
     iso=$1/langeos-$edition.iso
